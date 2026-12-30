@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,11 +31,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -42,7 +45,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,11 +53,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,7 +81,7 @@ import java.util.Locale
 private const val SEED_BASE_TS = 1700000000000L
 private val GOLD = Color(0xFFF2A93B)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
@@ -121,8 +120,6 @@ fun HomeScreen(
             .groupingBy { it }.eachCount().entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
     }
-    val tabs = listOf(null) + Status.values().toList()
-    val selectedIndex = tabs.indexOf(tab).coerceAtLeast(0)
     val noFilters = tab == null && typeFilter == null && !favOnly && tagFilter == null && query.isBlank()
 
     val filtered = remember(state.entries, tab, typeFilter, favOnly, tagFilter, query, state.sortMode) {
@@ -181,61 +178,84 @@ fun HomeScreen(
 
     Scaffold(
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = { Text("${selectedIds.size} selected", fontWeight = FontWeight.Bold) },
-                    navigationIcon = {
-                        IconButton(onClick = ::exitSelection) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close selection")
-                        }
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = {
-                                selectedEntries.forEach { vm.setStatus(it.id, Status.DONE) }
-                                exitSelection()
-                            },
-                            enabled = selectedIds.isNotEmpty()
-                        ) { Text("Done") }
-                        TextButton(
-                            onClick = {
-                                val target = !selectedEntries.all { it.favorite }
-                                selectedEntries.forEach { vm.setFavorite(it.id, target) }
-                                exitSelection()
-                            },
-                            enabled = selectedIds.isNotEmpty()
-                        ) { Text("▲") }
-                        TextButton(
-                            onClick = {
-                                selectedEntries.forEach { vm.setStatus(it.id, Status.DROPPED) }
-                                exitSelection()
-                            },
-                            enabled = selectedIds.isNotEmpty()
-                        ) { Text("Drop") }
-                        TextButton(
-                            onClick = { showBulkDelete = true },
-                            enabled = selectedIds.isNotEmpty()
-                        ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            // Compact single-row header to maximise list space.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .height(50.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selecting) {
+                    IconButton(onClick = ::exitSelection) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close selection")
                     }
-                )
-            } else {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("Ringo List", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${state.entries.size} titles",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onSettings) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Settings")
-                        }
+                    Text(
+                        "${selectedIds.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            selectedEntries.forEach { vm.setStatus(it.id, Status.DONE) }
+                            exitSelection()
+                        },
+                        enabled = selectedIds.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("Done") }
+                    TextButton(
+                        onClick = {
+                            val target = !selectedEntries.all { it.favorite }
+                            selectedEntries.forEach { vm.setFavorite(it.id, target) }
+                            exitSelection()
+                        },
+                        enabled = selectedIds.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("▲") }
+                    TextButton(
+                        onClick = {
+                            selectedEntries.forEach { vm.setStatus(it.id, Status.DROPPED) }
+                            exitSelection()
+                        },
+                        enabled = selectedIds.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("Drop") }
+                    TextButton(
+                        onClick = { showBulkDelete = true },
+                        enabled = selectedIds.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                } else {
+                    Text(
+                        "Ringo List",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${state.entries.size} titles",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = { vm.setGridView(!state.gridView) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) { Text(if (state.gridView) "List" else "Grid") }
+                    OverflowMenu(
+                        currentSort = state.sortMode,
+                        onPickSort = { vm.setSortMode(it) },
+                        onSelect = { selecting = true },
+                        onPick = { choosePick() }
+                    )
+                    IconButton(onClick = onSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
                     }
-                )
+                }
             }
         },
         floatingActionButton = {
@@ -247,29 +267,42 @@ fun HomeScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            ScrollableTabRow(selectedTabIndex = selectedIndex, edgePadding = 12.dp) {
-                tabs.forEach { st ->
-                    val label = if (st == null) "All (${state.entries.size})" else "${st.label} (${counts[st] ?: 0})"
-                    Tab(selected = tab == st, onClick = { tab = st }, text = { Text(label, maxLines = 1) })
-                }
-            }
-
+            // One compact chip row: status filters | favourite/type filters.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
-                    selected = typeFilter == null,
-                    onClick = { typeFilter = null },
-                    label = { Text("All types (${state.entries.size})") }
+                    selected = tab == null,
+                    onClick = { tab = null },
+                    label = { Text("All (${state.entries.size})") }
+                )
+                Status.values().forEach { st ->
+                    FilterChip(
+                        selected = tab == st,
+                        onClick = { tab = st },
+                        label = { Text("${st.label} (${counts[st] ?: 0})") }
+                    )
+                }
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
                 FilterChip(
                     selected = favOnly,
                     onClick = { favOnly = !favOnly },
                     label = { Text("▲ Recommended (${state.entries.count { it.favorite }})") }
+                )
+                FilterChip(
+                    selected = typeFilter == null,
+                    onClick = { typeFilter = null },
+                    label = { Text("All types (${state.entries.size})") }
                 )
                 EntryType.values().filter { (typeCounts[it] ?: 0) > 0 }.forEach { t ->
                     FilterChip(
@@ -298,30 +331,49 @@ fun HomeScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                placeholder = { Text("Search your list") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp)
-            )
+            // Slim pill search (Sort / Select / Pick live in the header ⋮ menu).
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(21.dp))
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SortMenu(current = state.sortMode, onPick = { vm.setSortMode(it) })
-                Spacer(Modifier.weight(1f))
-                if (!selecting) {
-                    TextButton(onClick = { selecting = true }) { Text("Select") }
-                }
-                TextButton(onClick = { vm.setGridView(!state.gridView) }) {
-                    Text(if (state.gridView) "List" else "Grid")
-                }
-                if (!selecting) {
-                    TextButton(onClick = { choosePick() }) {
-                        Text("Pick for me", fontWeight = FontWeight.SemiBold)
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    decorationBox = { inner ->
+                        Box {
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Search your list",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            inner()
+                        }
+                    }
+                )
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -547,23 +599,44 @@ private fun Shelf(
     }
 }
 
+/** Header overflow menu: sort modes, multi-select entry point, and Pick-for-me. */
 @Composable
-private fun SortMenu(current: SortMode, onPick: (SortMode) -> Unit) {
+private fun OverflowMenu(
+    currentSort: SortMode,
+    onPickSort: (SortMode) -> Unit,
+    onSelect: () -> Unit,
+    onPick: () -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) {
-            Text("Sort: ${current.label}", maxLines = 1)
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             SortMode.values().forEach { mode ->
                 DropdownMenuItem(
-                    text = { Text(if (mode == current) "✓ ${mode.label}" else mode.label) },
+                    text = { Text(if (mode == currentSort) "✓ Sort: ${mode.label}" else "Sort: ${mode.label}") },
                     onClick = {
-                        onPick(mode)
+                        onPickSort(mode)
                         expanded = false
                     }
                 )
             }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Select titles") },
+                onClick = {
+                    onSelect()
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Pick for me") },
+                onClick = {
+                    onPick()
+                    expanded = false
+                }
+            )
         }
     }
 }
