@@ -562,11 +562,24 @@ private fun Shelf(
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CoverImage(
-                        url = entry.coverUrl,
-                        title = entry.title,
-                        modifier = Modifier.size(width = 42.dp, height = 62.dp).clip(RoundedCornerShape(8.dp))
-                    )
+                    Box {
+                        CoverImage(
+                            url = entry.coverUrl,
+                            title = entry.title,
+                            modifier = Modifier.size(width = 42.dp, height = 62.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        if (entry.favorite) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .clip(RoundedCornerShape(bottomEnd = 8.dp))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Text("▲", color = GOLD, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -724,27 +737,33 @@ private fun EntryRow(
                 Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
                 Spacer(Modifier.width(2.dp))
             }
-            CoverImage(
-                url = entry.coverUrl,
-                title = entry.title,
-                modifier = Modifier.size(width = 52.dp, height = 76.dp).clip(RoundedCornerShape(8.dp))
-            )
+            Box {
+                CoverImage(
+                    url = entry.coverUrl,
+                    title = entry.title,
+                    modifier = Modifier.size(width = 52.dp, height = 76.dp).clip(RoundedCornerShape(8.dp))
+                )
+                if (entry.favorite) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .clip(RoundedCornerShape(bottomEnd = 8.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("▲", color = GOLD, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (entry.favorite) {
-                        Text("▲", color = GOLD, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(5.dp))
-                    }
-                    Text(
-                        entry.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
+                Text(
+                    entry.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     buildString {
                         append(entry.type.label)
@@ -900,7 +919,7 @@ private fun GridCard(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.height(38.dp)
+                modifier = Modifier.height(48.dp)
             )
             Text(
                 "${entry.type.label} • ${entry.status.label}",
