@@ -1,0 +1,235 @@
+package com.ringo.list.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicReference
+
+private val Context.dataStore by preferencesDataStore(name = "ringo_list")
+
+/** Bump whenever assets/seed_entries.json changes structurally (renames, favorites, ...). */
+private const val SEED_VERSION = "3"
+private const val SEED_BASE_TS = 1700000000000L
+
+private fun normalizeTitle(title: String): String =
+    title.lowercase().filter { it.isLetterOrDigit() }
+
+object RepoHolder {
+    lateinit var repo: EntryRepository
+}
+
+/** Local storage: whole state as JSON in DataStore Preferences (same pattern as ASA). */
+class EntryRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val key = stringPreferencesKey("state")
+    private val seedVersionKey = stringPreferencesKey("seed_version")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Latest locally-written state whose DataStore emission hasn't been collected yet. */
+    private val pendingLocal = AtomicReference<AppState?>(null)
+
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state
+
+    init {
+        scope.launch {
+            appContext.dataStore.data.collect { prefs ->
+                val raw = prefs[key] ?: return@collect
+                val decoded = runCatching { json.decodeFromString(AppState.serializer(), raw) }
+                    .getOrNull() ?: return@collect
+                val pending = pendingLocal.get()
+                if (pending != null && decoded != pending) return@collect
+                if (decoded == pending) pendingLocal.set(null)
+                _state.value = decoded
+            }
+        }
+        scope.launch {
+            appContext.dataStore.edit { prefs ->
+                if (prefs[key] == null) {
+                    prefs[key] = json.encodeToString(AppState.serializer(), AppState())
+                }
+            }
+        }
+        scope.launch { seedIfNeeded() }
+    }
+
+    /**
+     * Applies the bundled seed list (assets/seed_entries.json) when the seed version
+     * advances. Untouched seed entries (createdAt/updatedAt == SEED_BASE_TS) are
+     * replaced by the new seed; entries the user added or edited since are preserved.
+     * Clearing the list does not re-seed: the version stays recorded.
+     */
+    private suspend fun seedIfNeeded() {
+        val prefs = appContext.dataStore.data.first()
+        if (prefs[seedVersionKey] == SEED_VERSION) return
+        // Old v1 installs used a boolean flag; treat any existing list as v1 data.
+        val seed = runCatching {
+            val raw = appContext.assets.open("seed_entries.json").use {
+                it.readBytes().toString(Charsets.UTF_8)
+            }
+            json.decodeFromString<List<EntryItem>>(raw)
+        }.getOrNull() ?: return
+        if (seed.isEmpty()) return
+        val seedKeys = seed.map { it.type to normalizeTitle(it.title) }.toSet()
+        // Base off the persisted state, not _state, which may not have loaded yet.
+        val base = prefs[key]?.let { raw ->
+            runCatching { json.decodeFromString(AppState.serializer(), raw) }.getOrNull()
+        } ?: _state.value
+        val preserved = base.entries.filter { e ->
+            e.updatedAt != SEED_BASE_TS && (e.type to normalizeTitle(e.title)) !in seedKeys
+        }
+        val next = base.copy(entries = seed + preserved)
+        pendingLocal.set(next)
+        _state.value = next
+        appContext.dataStore.edit { editPrefs ->
+            editPrefs[key] = json.encodeToString(AppState.serializer(), next)
+            editPrefs[seedVersionKey] = SEED_VERSION
+        }
+    }
+
+    fun update(transform: (AppState) -> AppState) {
+        val next = transform(_state.value)
+        pendingLocal.set(next)
+        _state.value = next
+        val encoded = json.encodeToString(AppState.serializer(), next)
+        scope.launch {
+            appContext.dataStore.edit { it[key] = encoded }
+        }
+    }
+
+    // ---- entries ----
+    fun upsert(entry: EntryItem) = update { s ->
+        val now = System.currentTimeMillis()
+        val toSave = entry.copy(updatedAt = now, createdAt = if (entry.id.isBlank()) now else entry.createdAt)
+        s.copy(
+            entries = if (s.entries.any { it.id == toSave.id }) {
+                s.entries.map { if (it.id == toSave.id) toSave else it }
+            } else {
+                listOf(toSave) + s.entries
+            }
+        )
+    }
+
+    fun add(entry: EntryItem) = upsert(entry)
+
+    fun delete(id: String) = update { s -> s.copy(entries = s.entries.filterNot { it.id == id }) }
+
+    /** Quick +1 from the home list. Reaching the total marks the entry Done. */
+    fun incrementProgress(id: String) = update { s ->
+        val now = System.currentTimeMillis()
+        s.copy(entries = s.entries.map { e ->
+            if (e.id != id) e else {
+                val next = (e.progress + 1).coerceAtLeast(0)
+                val done = e.total > 0 && next >= e.total
+                e.copy(
+                    progress = next,
+                    status = if (done) Status.DONE else e.status,
+                    finishedAt = if (done && e.finishedAt == null) now else e.finishedAt,
+                    updatedAt = now
+                )
+            }
+        })
+    }
+
+    fun setStatus(id: String, status: Status) = update { s ->
+        val now = System.currentTimeMillis()
+        s.copy(entries = s.entries.map {
+            if (it.id == id) it.copy(
+                status = status,
+                finishedAt = if (status == Status.DONE && it.finishedAt == null) now else it.finishedAt,
+                updatedAt = now
+            ) else it
+        })
+    }
+
+    /** Bulk-cover fetch: fill cover/meta without bumping updatedAt (keeps list order). */
+    fun updateFetchedMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String) =
+        update { s ->
+            s.copy(entries = s.entries.map { e ->
+                if (e.id != id) e else e.copy(
+                    coverUrl = e.coverUrl ?: coverUrl,
+                    year = e.year ?: year,
+                    total = if (e.total > 0) e.total else total,
+                    synopsis = if (e.synopsis.isBlank()) synopsis else e.synopsis
+                )
+            })
+        }
+
+    /** Sets [stars] on every recommended title that has no rating yet. Returns how many changed. */
+    fun bulkFavoriteStars(stars: Int = 4): Int {
+        val changed = _state.value.entries.count { it.favorite && it.rating == 0 }
+        if (changed == 0) return 0
+        update { s ->
+            s.copy(entries = s.entries.map { e ->
+                if (e.favorite && e.rating == 0) e.copy(rating = stars) else e
+            })
+        }
+        return changed
+    }
+
+    /** Merges two entries (duplicate finder): winner by status/favourite/progress, fields combined. */
+    fun mergeEntries(idA: String, idB: String) = update { s ->
+        val a = s.entries.firstOrNull { it.id == idA } ?: return@update s
+        val b = s.entries.firstOrNull { it.id == idB } ?: return@update s
+        fun score(e: EntryItem): Int =
+            (when (e.status) {
+                Status.DONE -> 30
+                Status.WATCHING -> 20
+                Status.WANT -> 10
+                Status.DROPPED -> 0
+            }) + (if (e.favorite) 5 else 0) + e.rating + (if (e.progress > 0) 2 else 0)
+        val winner = if (score(b) > score(a)) b else a
+        val loser = if (winner.id == a.id) b else a
+        val merged = winner.copy(
+            coverUrl = winner.coverUrl ?: loser.coverUrl,
+            year = winner.year ?: loser.year,
+            synopsis = winner.synopsis.ifBlank { loser.synopsis },
+            progress = maxOf(winner.progress, loser.progress),
+            total = maxOf(winner.total, loser.total),
+            rating = maxOf(winner.rating, loser.rating),
+            favorite = winner.favorite || loser.favorite,
+            finishedAt = winner.finishedAt ?: loser.finishedAt,
+            rewatches = maxOf(winner.rewatches, loser.rewatches),
+            note = listOf(winner.note, loser.note)
+                .filter { it.isNotBlank() }.distinct().joinToString("\n"),
+            updatedAt = System.currentTimeMillis()
+        )
+        s.copy(entries = s.entries.map { if (it.id == merged.id) merged else it }.filter { it.id != loser.id })
+    }
+
+    // ---- settings ----
+    fun setTmdbKey(value: String) = update { it.copy(tmdbKey = value.trim()) }
+    fun setSortMode(mode: SortMode) = update { it.copy(sortMode = mode) }
+    fun clearAll() = update { it.copy(entries = emptyList()) }
+
+    // ---- backup ----
+    fun exportJson(): String = json.encodeToString(AppState.serializer(), _state.value)
+
+    fun importJson(raw: String): Boolean {
+        val decoded = runCatching { json.decodeFromString(AppState.serializer(), raw) }.getOrNull() ?: return false
+        // Keep the device-local TMDB key if the backup has none.
+        val merged = if (decoded.tmdbKey.isBlank() && _state.value.tmdbKey.isNotBlank()) {
+            decoded.copy(tmdbKey = _state.value.tmdbKey)
+        } else decoded
+        pendingLocal.set(merged)
+        _state.value = merged
+        scope.launch {
+            appContext.dataStore.edit {
+                it[key] = json.encodeToString(AppState.serializer(), merged)
+                it[seedVersionKey] = SEED_VERSION
+            }
+        }
+        return true
+    }
+}

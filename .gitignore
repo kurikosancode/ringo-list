@@ -1,0 +1,13 @@
+*.apk
+!RingoList.apk
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+keystore.properties

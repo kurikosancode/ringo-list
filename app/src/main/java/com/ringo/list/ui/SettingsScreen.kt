@@ -1,0 +1,402 @@
+package com.ringo.list.ui
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.ringo.list.data.AppState
+import com.ringo.list.data.EntryType
+import com.ringo.list.data.Status
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    vm: MainViewModel,
+    state: AppState,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var tmdbKey by remember(state.tmdbKey) { mutableStateOf(state.tmdbKey) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    var fetching by remember { mutableStateOf(false) }
+    var fetchDone by remember { mutableStateOf(0) }
+    var fetchTotal by remember { mutableStateOf(0) }
+    var fetchMatched by remember { mutableStateOf(0) }
+    val missingCovers = state.entries.count { it.coverUrl.isNullOrBlank() }
+
+    var showDupes by remember { mutableStateOf(false) }
+    val dupes = remember(state.entries, showDupes) {
+        if (showDupes) findPossibleDuplicates(state.entries) else emptyList()
+    }
+    val unratedFavs = state.entries.count { it.favorite && it.rating == 0 }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(vm.exportJson().toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(context, "Backup exported", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }.orEmpty()
+            if (vm.importJson(raw)) {
+                Toast.makeText(context, "Backup imported", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "That file isn't a Ringo List backup", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SectionCard("Your list") {
+                Text(
+                    buildString {
+                        append("${state.entries.size} total\n")
+                        Status.values().forEach { st ->
+                            append("${st.label}: ${state.entries.count { it.status == st }}\n")
+                        }
+                        append("▲ Recommended: ${state.entries.count { it.favorite }}\n")
+                        append("\nBy type:\n")
+                        EntryType.values().forEach { t ->
+                            val c = state.entries.count { it.type == t }
+                            if (c > 0) append("${t.label}: $c\n")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            SectionCard("Backup & sharing") {
+                Text(
+                    "Export everything to a JSON file you control, import a previous backup (replaces the current list), or copy a readable text version to paste anywhere.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                        exportLauncher.launch("ringo-list-backup-$stamp.json")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Export backup (JSON)") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Import backup") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(buildTextExport(state)))
+                        Toast.makeText(context, "Copied ${state.entries.size} titles as text", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Copy list as text") }
+            }
+
+            SectionCard("Covers") {
+                Text(
+                    if (missingCovers > 0)
+                        "$missingCovers titles have no cover yet. Fetching looks each one up on Jikan / MangaDex / TMDB and also fills missing year, episode/chapter total and synopsis. It runs one at a time to respect rate limits, so a large list can take a few minutes — you can leave this screen and it keeps going."
+                    else
+                        "Every title already has a cover.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        if (fetching) return@Button
+                        fetching = true
+                        fetchDone = 0; fetchTotal = 0; fetchMatched = 0
+                        vm.fetchMissingCovers { done, total, matched ->
+                            fetchDone = done; fetchTotal = total; fetchMatched = matched
+                            if (total == 0 || done >= total) fetching = false
+                        }
+                    },
+                    enabled = !fetching && missingCovers > 0,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (fetching) "Fetching covers…" else "Fetch missing covers ($missingCovers)")
+                }
+                if (fetchTotal > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (fetching) "Checked $fetchDone / $fetchTotal — matched $fetchMatched"
+                        else "Done: matched $fetchMatched of $fetchTotal",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            SectionCard("Library tools") {
+                Text(
+                    "Give every recommended title that has no stars yet a 4★ rating. Titles you already rated keep their rating.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        val n = vm.bulkFavoriteStars()
+                        Toast.makeText(context, if (n > 0) "$n titles set to 4★" else "No unrated ▲ titles", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = unratedFavs > 0,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Set unrated ▲ titles to 4 stars ($unratedFavs)") }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Find titles that are probably the same thing entered twice (same type only — anime vs manga versions are never paired). Merge keeps the more-watched copy and combines fields.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showDupes = !showDupes },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (showDupes) "Hide possible duplicates" else "Find possible duplicates") }
+                if (showDupes) {
+                    Spacer(Modifier.height(10.dp))
+                    if (dupes.isEmpty()) {
+                        Text(
+                            "No likely duplicates found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "${dupes.size} possible pair(s):",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        dupes.take(40).forEach { (a, b) ->
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("${a.title} (${a.type.label} • ${a.status.label})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("${b.title} (${b.type.label} • ${b.status.label})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            vm.mergeEntries(a.id, b.id)
+                                            Toast.makeText(context, "Merged into one entry", Toast.LENGTH_SHORT).show()
+                                        }) { Text("Merge") }
+                                    }
+                                }
+                            }
+                        }
+                        if (dupes.size > 40) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "…and ${dupes.size - 40} more. Merge some, then reopen this list.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            SectionCard("TMDB API key (optional)") {
+                Text(
+                    "Only needed to search TV shows & movies online, and for fetching their covers. Get a free key at themoviedb.org → Settings → API. Anime (Jikan) and manga (MangaDex) need no key. The key stays on this device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = tmdbKey,
+                    onValueChange = { tmdbKey = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("TMDB API key") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        vm.setTmdbKey(tmdbKey)
+                        Toast.makeText(context, "TMDB key saved", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save TMDB key") }
+            }
+
+            SectionCard("Danger zone") {
+                Text(
+                    "Clearing removes every entry on this device. Export a backup first if you might want it back.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showClearConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Clear all entries", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            Text(
+                "Search data: Jikan/MyAnimeList, MangaDex, TMDB. Covers load from those services; everything else is stored locally on your device.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear all entries?") },
+            text = { Text("Every title in your list will be permanently deleted from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.clearAll()
+                    showClearConfirm = false
+                    Toast.makeText(context, "List cleared", Toast.LENGTH_SHORT).show()
+                }) { Text("Clear all", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+private fun sectionTypeLabel(type: EntryType): String = when (type) {
+    EntryType.TV -> "TV Shows"
+    EntryType.MOVIE -> "Movies"
+    else -> type.label
+}
+
+/** Human-readable plain-text list, grouped by status then type, in list order. */
+private fun buildTextExport(state: AppState): String {
+    val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    return buildString {
+        append("Ringo List — ${state.entries.size} titles (exported ${dateFmt.format(Date())})\n")
+        for (status in Status.values()) {
+            val inStatus = state.entries.filter { it.status == status }
+            if (inStatus.isEmpty()) continue
+            append("\n${status.label}\n")
+            for (type in EntryType.values()) {
+                val inType = inStatus.filter { it.type == type }
+                if (inType.isEmpty()) continue
+                append("\n${sectionTypeLabel(type)}\n")
+                for (e in inType) {
+                    append("- ${e.title}")
+                    e.year?.let { append(" ($it)") }
+                    if (e.favorite) append(" ▲")
+                    if (e.rating > 0) append(" " + "★".repeat(e.rating))
+                    if (e.total > 0 || e.progress > 0) append(" — ${e.progressText()}")
+                    if (e.rewatches > 0) append(" ↺×${e.rewatches}")
+                    e.finishedAt?.let { append(" ✓${dateFmt.format(Date(it))}") }
+                    append("\n")
+                }
+            }
+        }
+    }
+}

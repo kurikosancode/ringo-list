@@ -1,0 +1,222 @@
+package com.ringo.list.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+enum class SearchSource(val label: String) {
+    ANIME("Anime"),
+    MANGA("Manga / Manhwa"),
+    SHOWS("TV / Movies")
+}
+
+data class SearchResult(
+    val title: String,
+    val type: EntryType,
+    val year: Int? = null,
+    val coverUrl: String? = null,
+    val synopsis: String = "",
+    val total: Int = 0,
+    val source: String = "",
+    val externalId: String = ""
+) {
+    fun toEntry(): EntryItem = EntryItem(
+        title = title,
+        type = type,
+        status = Status.WANT,
+        year = year,
+        coverUrl = coverUrl,
+        synopsis = synopsis,
+        total = total,
+        source = source,
+        externalId = externalId
+    )
+}
+
+object SearchApi {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private suspend fun get(url: String): JsonElement = runBlockingIO {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "RingoList/1.0 (Android)")
+        }
+        try {
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.readBytes()?.toString(StandardCharsets.UTF_8).orEmpty()
+            if (code !in 200..299) throw IOException("HTTP $code${if (body.isNotBlank()) ": ${body.take(160)}" else ""}")
+            json.parseToJsonElement(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private suspend fun <T> runBlockingIO(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private fun enc(q: String): String = URLEncoder.encode(q, StandardCharsets.UTF_8.name())
+
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.obj(key: String): JsonObject? = (this[key] as? JsonObject)
+
+    private fun JsonObject.arr(key: String): JsonArray? = (this[key] as? JsonArray)
+
+    /** First non-blank value of a locale map like {"en": "...", "ja-ro": "..."}. */
+    private fun localeText(el: JsonElement?, vararg preferred: String): String {
+        val obj = el as? JsonObject ?: return ""
+        for (p in preferred) {
+            (obj[p] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        for ((_, v) in obj) {
+            (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return ""
+    }
+
+    private fun yearOf(date: String?): Int? =
+        date?.takeIf { it.length >= 4 }?.substring(0, 4)?.toIntOrNull()
+
+    suspend fun search(source: SearchSource, query: String, tmdbKey: String): List<SearchResult> {
+        val q = query.trim()
+        require(q.isNotBlank()) { "Type something to search" }
+        return when (source) {
+            SearchSource.ANIME -> searchJikan(q)
+            SearchSource.MANGA -> searchMangaDex(q)
+            SearchSource.SHOWS -> {
+                require(tmdbKey.isNotBlank()) { "Add a free TMDB API key in Settings to search TV/movies" }
+                searchTmdb(q, tmdbKey.trim())
+            }
+        }
+    }
+
+    // Jikan (MyAnimeList) — no key required.
+    private suspend fun searchJikan(q: String): List<SearchResult> {
+        val root = get("https://api.jikan.moe/v4/anime?q=${enc(q)}&limit=20&page=1")
+        val data = root.jsonObject.arr("data") ?: return emptyList()
+        return data.mapNotNull { el ->
+            val item = el.jsonObject
+            val title = item.str("title_english") ?: item.str("title") ?: return@mapNotNull null
+            val images = item.obj("images")?.obj("jpg")
+            val cover = images?.str("large_image_url") ?: images?.str("image_url")
+            val typeName = item.str("type")?.uppercase().orEmpty()
+            SearchResult(
+                title = title,
+                type = if (typeName == "MOVIE") EntryType.MOVIE else EntryType.ANIME,
+                year = yearOf(item.obj("aired")?.str("from")),
+                coverUrl = cover,
+                synopsis = item.str("synopsis").orEmpty(),
+                total = item.int("episodes") ?: 0,
+                source = "jikan",
+                externalId = item.int("mal_id")?.toString().orEmpty()
+            )
+        }
+    }
+
+    // MangaDex — no key required.
+    private suspend fun searchMangaDex(q: String): List<SearchResult> {
+        val root = get(
+            "https://api.mangadex.org/manga?title=${enc(q)}&limit=20" +
+                "&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&order[relevance]=desc"
+        )
+        val data = root.jsonObject.arr("data") ?: return emptyList()
+        return data.mapNotNull { el ->
+            val item = el.jsonObject
+            val attrs = item.obj("attributes") ?: return@mapNotNull null
+            val title = localeText(attrs["title"], "en").takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val mangaId = item.str("id").orEmpty()
+            var cover: String? = null
+            item.arr("relationships")?.forEach { rel ->
+                val r = rel.jsonObject
+                if (r.str("type") == "cover_art") {
+                    val fileName = r.obj("attributes")?.str("fileName")
+                    if (fileName != null && mangaId.isNotBlank()) {
+                        cover = "https://uploads.mangadex.org/covers/$mangaId/$fileName.512.jpg"
+                    }
+                }
+            }
+            val type = when (attrs.str("originalLanguage")) {
+                "ko" -> EntryType.MANHWA
+                "zh" -> EntryType.MANHUA
+                "ja" -> EntryType.MANGA
+                else -> EntryType.COMIC
+            }
+            SearchResult(
+                title = title,
+                type = type,
+                year = attrs.int("year"),
+                coverUrl = cover,
+                synopsis = localeText(attrs["description"], "en"),
+                total = 0,
+                source = "mangadex",
+                externalId = mangaId
+            )
+        }
+    }
+
+    // TMDB multi-search — needs a free API key (Settings). TV episode totals aren't in
+    // multi-search results, so those are left for the user to fill in when editing.
+    private suspend fun searchTmdb(q: String, apiKey: String): List<SearchResult> {
+        val root = get("https://api.themoviedb.org/3/search/multi?api_key=${enc(apiKey)}&query=${enc(q)}&include_adult=false&page=1")
+        val results = root.jsonObject.arr("results") ?: return emptyList()
+        return results.mapNotNull { el ->
+            val item = el.jsonObject
+            when (item.str("media_type")) {
+                "tv", "movie" -> Unit
+                else -> return@mapNotNull null
+            }
+            val isMovie = item.str("media_type") == "movie"
+            val title = (if (isMovie) item.str("title") else item.str("name"))
+                ?: item.str("title") ?: item.str("name") ?: return@mapNotNull null
+            val poster = item.str("poster_path")
+            SearchResult(
+                title = title,
+                type = if (isMovie) EntryType.MOVIE else EntryType.TV,
+                year = yearOf(item.str("first_air_date") ?: item.str("release_date")),
+                coverUrl = poster?.let { "https://image.tmdb.org/t/p/w342$it" },
+                synopsis = item.str("overview").orEmpty(),
+                total = if (isMovie) 1 else 0,
+                source = "tmdb",
+                externalId = item.int("id")?.toString().orEmpty()
+            )
+        }
+    }
+
+    /** Downloads a cover image. Returns null on any failure — UI shows a placeholder. */
+    suspend fun fetchCover(url: String): ByteArray? = try {
+        withContext(Dispatchers.IO) {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12_000
+                readTimeout = 12_000
+                setRequestProperty("User-Agent", "RingoList/1.0 (Android)")
+            }
+            try {
+                if (conn.responseCode in 200..299) conn.inputStream.use { it.readBytes() } else null
+            } finally {
+                conn.disconnect()
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
