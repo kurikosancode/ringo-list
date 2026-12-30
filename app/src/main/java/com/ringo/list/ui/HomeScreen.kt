@@ -235,19 +235,11 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 8.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "${state.entries.size} titles",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = { vm.setGridView(!state.gridView) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) { Text(if (state.gridView) "List" else "Grid") }
                     OverflowMenu(
                         currentSort = state.sortMode,
+                        gridView = state.gridView,
+                        onToggleGrid = { vm.setGridView(!state.gridView) },
                         onPickSort = { vm.setSortMode(it) },
                         onSelect = { selecting = true },
                         onPick = { choosePick() }
@@ -599,10 +591,12 @@ private fun Shelf(
     }
 }
 
-/** Header overflow menu: sort modes, multi-select entry point, and Pick-for-me. */
+/** Header overflow menu: sort modes, view toggle, multi-select entry point, and Pick-for-me. */
 @Composable
 private fun OverflowMenu(
     currentSort: SortMode,
+    gridView: Boolean,
+    onToggleGrid: () -> Unit,
     onPickSort: (SortMode) -> Unit,
     onSelect: () -> Unit,
     onPick: () -> Unit
@@ -623,6 +617,13 @@ private fun OverflowMenu(
                 )
             }
             HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (gridView) "List view" else "Grid view") },
+                onClick = {
+                    onToggleGrid()
+                    expanded = false
+                }
+            )
             DropdownMenuItem(
                 text = { Text("Select titles") },
                 onClick = {
