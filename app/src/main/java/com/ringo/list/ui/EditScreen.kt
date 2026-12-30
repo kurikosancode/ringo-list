@@ -99,6 +99,13 @@ fun EditScreen(
         mutableStateOf(existing?.finishedAt?.let { formatDate(it) }.orEmpty())
     }
     var finishedError by remember { mutableStateOf(false) }
+    var startedText by remember(existing?.id) {
+        mutableStateOf(existing?.startedAt?.let { formatDate(it) }.orEmpty())
+    }
+    var startedError by remember { mutableStateOf(false) }
+    var tagsText by remember(existing?.id) { mutableStateOf(existing?.tags?.joinToString(", ").orEmpty()) }
+    var refreshing by remember { mutableStateOf(false) }
+    val currentState by androidx.compose.runtime.rememberUpdatedState(state)
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     var titleError by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -111,15 +118,17 @@ fun EditScreen(
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var searchedOnce by remember { mutableStateOf(false) }
 
-    fun runSearch() {
-        if (searching) return
+    fun runSearch(q: String = searchQuery) {
+        val queryToUse = q.trim()
+        if (searching || queryToUse.isEmpty()) return
         searching = true
         searchError = null
+        vm.recordSearch(queryToUse)
         scope.launch {
             try {
-                results = SearchApi.search(source, searchQuery, state.tmdbKey)
+                results = SearchApi.search(source, queryToUse, state.tmdbKey)
                 searchedOnce = true
-                if (results.isEmpty()) searchError = "No results for “$searchQuery”"
+                if (results.isEmpty()) searchError = "No results for “$queryToUse”"
             } catch (e: Exception) {
                 results = emptyList()
                 searchedOnce = true
@@ -156,6 +165,13 @@ fun EditScreen(
             return
         }
         finishedError = false
+        val parsedStarted = if (startedText.isBlank()) null else parseDate(startedText)
+        if (startedText.isNotBlank() && parsedStarted == null) {
+            startedError = true
+            Toast.makeText(context, "Started date must look like 2026-12-30", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startedError = false
         val total = totalText.toIntOrNull() ?: 0
         var progress = progressText.toIntOrNull() ?: 0
         if (total > 0 && progress > total) progress = total
@@ -163,6 +179,8 @@ fun EditScreen(
         if (finalStatus == Status.WATCHING && total > 0 && progress >= total) finalStatus = Status.DONE
         // Stamp today only on a fresh transition into Done, never for seeded Done entries.
         val justFinished = finalStatus == Status.DONE && (existing == null || existing.status != Status.DONE)
+        val justStarted = finalStatus == Status.WATCHING &&
+            (existing == null || existing.status != Status.WATCHING || rewatches > existing.rewatches)
         val entry = (existing ?: EntryItem()).copy(
             title = title.trim(),
             type = type,
@@ -174,7 +192,9 @@ fun EditScreen(
             rating = rating,
             favorite = favorite,
             finishedAt = parsedFinished ?: if (justFinished) System.currentTimeMillis() else existing?.finishedAt,
+            startedAt = parsedStarted ?: if (justStarted) System.currentTimeMillis() else existing?.startedAt,
             rewatches = rewatches,
+            tags = tagsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             note = note.trim()
         )
         vm.upsert(entry)
@@ -262,6 +282,30 @@ fun EditScreen(
                         }
                     }
                 }
+                if (searchQuery.isBlank() && state.searchHistory.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Recent:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        state.searchHistory.forEach { term ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    searchQuery = term
+                                    runSearch(term)
+                                },
+                                label = { Text(term) }
+                            )
+                        }
+                    }
+                }
                 if (source == SearchSource.SHOWS && state.tmdbKey.isBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -296,6 +340,36 @@ fun EditScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(16.dp))
+            }
+
+            if (existing != null) {
+                OutlinedButton(
+                    onClick = {
+                        if (refreshing) return@OutlinedButton
+                        refreshing = true
+                        vm.refreshEntry(existing) { message ->
+                            refreshing = false
+                            // Sync form fields from the refreshed entry.
+                            val refreshed = currentState.entries.firstOrNull { it.id == existing.id }
+                            if (refreshed != null) {
+                                yearText = refreshed.year?.toString() ?: yearText
+                                if (refreshed.total > 0) totalText = refreshed.total.toString()
+                                if (!refreshed.coverUrl.isNullOrBlank()) coverUrl = refreshed.coverUrl
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (refreshing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Refreshing…")
+                    } else {
+                        Text("↻  Refresh info online (cover, year, totals)")
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             }
 
             // Title
@@ -337,6 +411,9 @@ fun EditScreen(
                             status = s
                             if (s == Status.DONE && finishedText.isBlank()) {
                                 finishedText = LocalDate.now().toString()
+                            }
+                            if (s == Status.WATCHING && startedText.isBlank()) {
+                                startedText = LocalDate.now().toString()
                             }
                         },
                         label = { Text(s.label) }
@@ -401,7 +478,7 @@ fun EditScreen(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Year + finished date
+            // Year + started / finished dates
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = yearText,
@@ -412,15 +489,25 @@ fun EditScreen(
                     singleLine = true
                 )
                 OutlinedTextField(
-                    value = finishedText,
-                    onValueChange = { finishedText = it; finishedError = false },
-                    modifier = Modifier.weight(1.4f),
-                    label = { Text("Finished (yyyy-MM-dd)") },
-                    isError = finishedError,
-                    supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
+                    value = startedText,
+                    onValueChange = { startedText = it; startedError = false },
+                    modifier = Modifier.weight(1.3f),
+                    label = { Text("Started (yyyy-MM-dd)") },
+                    isError = startedError,
+                    supportingText = { if (startedError) Text("Use e.g. 2026-12-30") },
                     singleLine = true
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = finishedText,
+                onValueChange = { finishedText = it; finishedError = false },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Finished (yyyy-MM-dd)") },
+                isError = finishedError,
+                supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
+                singleLine = true
+            )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = coverUrl,
@@ -448,6 +535,15 @@ fun EditScreen(
                 minLines = 3,
                 maxLines = 6
             )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = tagsText,
+                onValueChange = { tagsText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Tags (comma separated)") },
+                placeholder = { Text("e.g. Dub, Weekend shorts, Recommended by Sam") },
+                singleLine = true
+            )
             Spacer(Modifier.height(20.dp))
 
             if (existing != null && existing.status == Status.DONE) {
@@ -465,6 +561,7 @@ fun EditScreen(
                         status = Status.WATCHING
                         progressText = ""
                         finishedText = ""
+                        startedText = LocalDate.now().toString()
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

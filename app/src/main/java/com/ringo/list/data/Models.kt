@@ -50,7 +50,10 @@ data class EntryItem(
     val favorite: Boolean = false,
     /** Epoch millis when marked Done (date only matters). Null if not finished. */
     val finishedAt: Long? = null,
+    /** Epoch millis when first started watching/reading. Null if not started. */
+    val startedAt: Long? = null,
     val rewatches: Int = 0,
+    val tags: List<String> = emptyList(),
     val note: String = "",
     val source: String = "",
     val externalId: String = "",
@@ -74,5 +77,7 @@ data class EntryItem(
 data class AppState(
     val entries: List<EntryItem> = emptyList(),
     val tmdbKey: String = "",
-    val sortMode: SortMode = SortMode.UPDATED
+    val sortMode: SortMode = SortMode.UPDATED,
+    val gridView: Boolean = false,
+    val searchHistory: List<String> = emptyList()
 )

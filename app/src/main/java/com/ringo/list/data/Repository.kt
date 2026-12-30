@@ -136,6 +136,7 @@ class EntryRepository(context: Context) {
                     progress = next,
                     status = if (done) Status.DONE else e.status,
                     finishedAt = if (done && e.finishedAt == null) now else e.finishedAt,
+                    startedAt = e.startedAt ?: now,
                     updatedAt = now
                 )
             }
@@ -148,6 +149,7 @@ class EntryRepository(context: Context) {
             if (it.id == id) it.copy(
                 status = status,
                 finishedAt = if (status == Status.DONE && it.finishedAt == null) now else it.finishedAt,
+                startedAt = if (status == Status.WATCHING && it.startedAt == null) now else it.startedAt,
                 updatedAt = now
             ) else it
         })
@@ -208,10 +210,56 @@ class EntryRepository(context: Context) {
         s.copy(entries = s.entries.map { if (it.id == merged.id) merged else it }.filter { it.id != loser.id })
     }
 
+    fun setFavorite(id: String, favorite: Boolean) = update { s ->
+        val now = System.currentTimeMillis()
+        s.copy(entries = s.entries.map {
+            if (it.id == id) it.copy(favorite = favorite, updatedAt = now) else it
+        })
+    }
+
+    /** Metadata refresh: overwrite year/total/synopsis from a lookup; cover only if missing. No updatedAt bump. */
+    fun refreshMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String) =
+        update { s ->
+            s.copy(entries = s.entries.map { e ->
+                if (e.id != id) e else e.copy(
+                    coverUrl = e.coverUrl ?: coverUrl,
+                    year = year ?: e.year,
+                    total = if (total > 0) total else e.total,
+                    synopsis = synopsis.ifBlank { e.synopsis }
+                )
+            })
+        }
+
+    /** Adds MAL-imported entries, skipping same-type loose-title duplicates. Returns (added, skipped). */
+    fun addImportedMal(imported: List<EntryItem>): Pair<Int, Int> {
+        val existingKeys = _state.value.entries.map { it.type to normalizeTitle(it.title) }.toSet()
+        val fresh = imported.filter { (it.type to normalizeTitle(it.title)) !in existingKeys }
+        val skipped = imported.size - fresh.size
+        if (fresh.isNotEmpty()) {
+            update { s -> s.copy(entries = fresh + s.entries) }
+        }
+        return fresh.size to skipped
+    }
+
     // ---- settings ----
     fun setTmdbKey(value: String) = update { it.copy(tmdbKey = value.trim()) }
     fun setSortMode(mode: SortMode) = update { it.copy(sortMode = mode) }
+    fun setGridView(grid: Boolean) = update { it.copy(gridView = grid) }
     fun clearAll() = update { it.copy(entries = emptyList()) }
+
+    fun recordSearch(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        update { s ->
+            s.copy(searchHistory = (listOf(q) + s.searchHistory.filterNot { it.equals(q, ignoreCase = true) }).take(10))
+        }
+    }
+
+    /** Reads the persisted state directly (for the home-screen widget). */
+    suspend fun awaitLoaded(): AppState {
+        val raw = appContext.dataStore.data.first()[key] ?: return _state.value
+        return runCatching { json.decodeFromString(AppState.serializer(), raw) }.getOrNull() ?: _state.value
+    }
 
     // ---- backup ----
     fun exportJson(): String = json.encodeToString(AppState.serializer(), _state.value)

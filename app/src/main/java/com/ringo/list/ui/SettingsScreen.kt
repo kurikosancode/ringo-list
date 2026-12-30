@@ -48,7 +48,12 @@ import androidx.compose.ui.unit.dp
 import com.ringo.list.data.AppState
 import com.ringo.list.data.EntryType
 import com.ringo.list.data.Status
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -69,6 +74,9 @@ fun SettingsScreen(
     var fetchTotal by remember { mutableStateOf(0) }
     var fetchMatched by remember { mutableStateOf(0) }
     val missingCovers = state.entries.count { it.coverUrl.isNullOrBlank() }
+
+    val unmatched by vm.fetchUnmatched.collectAsStateWithLifecycle()
+    var showRefreshConfirm by remember { mutableStateOf(false) }
 
     var showDupes by remember { mutableStateOf(false) }
     val dupes = remember(state.entries, showDupes) {
@@ -108,6 +116,30 @@ fun SettingsScreen(
         }
     }
 
+    val malImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }.orEmpty()
+            vm.importMal(raw) { added, skipped ->
+                Toast.makeText(
+                    context,
+                    when {
+                        added == 0 && skipped == 0 -> "No MAL entries found in that file"
+                        skipped > 0 -> "Imported $added, skipped $skipped already in your list"
+                        else -> "Imported $added titles from MAL"
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "MAL import failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -128,28 +160,9 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SectionCard("Your list") {
-                Text(
-                    buildString {
-                        append("${state.entries.size} total\n")
-                        Status.values().forEach { st ->
-                            append("${st.label}: ${state.entries.count { it.status == st }}\n")
-                        }
-                        append("▲ Recommended: ${state.entries.count { it.favorite }}\n")
-                        append("\nBy type:\n")
-                        EntryType.values().forEach { t ->
-                            val c = state.entries.count { it.type == t }
-                            if (c > 0) append("${t.label}: $c\n")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
             SectionCard("Backup & sharing") {
                 Text(
-                    "Export everything to a JSON file you control, import a previous backup (replaces the current list), or copy a readable text version to paste anywhere.",
+                    "Export everything to a JSON file you control, import a previous backup (replaces the current list), import a MyAnimeList export (adds new titles, skips duplicates), or copy a readable text version to paste anywhere.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -174,6 +187,11 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Copy list as text") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { malImportLauncher.launch(arrayOf("text/xml", "application/xml", "text/csv", "*/*")) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Import MyAnimeList export") }
             }
 
             SectionCard("Covers") {
@@ -191,7 +209,7 @@ fun SettingsScreen(
                         if (fetching) return@Button
                         fetching = true
                         fetchDone = 0; fetchTotal = 0; fetchMatched = 0
-                        vm.fetchMissingCovers { done, total, matched ->
+                        vm.fetchEntries(FetchMode.MISSING_COVERS) { done, total, matched ->
                             fetchDone = done; fetchTotal = total; fetchMatched = matched
                             if (total == 0 || done >= total) fetching = false
                         }
@@ -207,6 +225,22 @@ fun SettingsScreen(
                         if (fetching) "Checked $fetchDone / $fetchTotal — matched $fetchMatched"
                         else "Done: matched $fetchMatched of $fetchTotal",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showRefreshConfirm = true },
+                    enabled = !fetching && state.entries.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Refresh metadata for all titles") }
+                if (unmatched.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "No match found for ${unmatched.size}: " +
+                            unmatched.take(12).joinToString(", ") +
+                            if (unmatched.size > 12) " …" else "",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -284,6 +318,71 @@ fun SettingsScreen(
                 }
             }
 
+            SectionCard("Stats") {
+                val stats = remember(state.entries) {
+                    val zone = ZoneId.systemDefault()
+                    val today = LocalDate.now(zone)
+                    fun finishedDate(e: com.ringo.list.data.EntryItem) =
+                        e.finishedAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                    val finishedDates = state.entries.mapNotNull { finishedDate(it) }
+                    val minutes = state.entries.filter { it.status == Status.DONE }.sumOf { e ->
+                        val units = if (e.total > 0) e.total else e.progress
+                        units * if (e.type.isReadType) 12 else 24
+                    }
+                    StatsData(
+                        finishedThisMonth = finishedDates.count { YearMonth.from(it) == YearMonth.from(today) },
+                        finishedThisYear = finishedDates.count { it.year == today.year },
+                        approxHours = minutes / 60,
+                        approxMins = minutes % 60,
+                        topRated = state.entries.filter { it.rating >= 3 }
+                            .sortedWith(compareByDescending<com.ringo.list.data.EntryItem> { it.rating }.thenByDescending { it.favorite })
+                            .take(5),
+                        mostRewatched = state.entries.filter { it.rewatches > 0 }
+                            .sortedByDescending { it.rewatches }.take(5)
+                    )
+                }
+                Text(
+                    buildString {
+                        append("${state.entries.size} total — ")
+                        append(Status.values().joinToString(" · ") { st -> "${st.label} ${state.entries.count { it.status == st }}" })
+                        append("\n▲ Recommended: ${state.entries.count { it.favorite }}")
+                        append("\nBy type: ")
+                        append(EntryType.values().mapNotNull { t ->
+                            val c = state.entries.count { it.type == t }
+                            if (c > 0) "${t.label} $c" else null
+                        }.joinToString(" · "))
+                        append("\nFinished this month: ${stats.finishedThisMonth} · this year: ${stats.finishedThisYear}")
+                        append("\n≈ ${stats.approxHours}h ${stats.approxMins}m watched (estimated: 24 min/episode, 12 min/chapter)")
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (stats.topRated.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Top rated", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    stats.topRated.forEach { e ->
+                        Text(
+                            "${"★".repeat(e.rating)}${"☆".repeat(5 - e.rating)}  ${e.title}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (stats.mostRewatched.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Most rewatched", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    stats.mostRewatched.forEach { e ->
+                        Text(
+                            "${e.title} — ×${e.rewatches}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             SectionCard("TMDB API key (optional)") {
                 Text(
                     "Only needed to search TV shows & movies online, and for fetching their covers. Get a free key at themoviedb.org → Settings → API. Anime (Jikan) and manga (MangaDex) need no key. The key stays on this device.",
@@ -332,6 +431,30 @@ fun SettingsScreen(
         }
     }
 
+    if (showRefreshConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRefreshConfirm = false },
+            title = { Text("Refresh all metadata?") },
+            text = {
+                Text("Every title is looked up again and its year, episode/chapter total and synopsis are updated from the online result (covers only fill gaps). With ${state.entries.size} titles this can take several minutes at API-safe speed, and you can leave the screen while it runs.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRefreshConfirm = false
+                    fetching = true
+                    fetchDone = 0; fetchTotal = 0; fetchMatched = 0
+                    vm.fetchEntries(FetchMode.REFRESH_ALL) { done, total, matched ->
+                        fetchDone = done; fetchTotal = total; fetchMatched = matched
+                        if (total == 0 || done >= total) fetching = false
+                    }
+                }) { Text("Refresh all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRefreshConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
@@ -350,6 +473,15 @@ fun SettingsScreen(
         )
     }
 }
+
+private data class StatsData(
+    val finishedThisMonth: Int,
+    val finishedThisYear: Int,
+    val approxHours: Int,
+    val approxMins: Int,
+    val topRated: List<com.ringo.list.data.EntryItem>,
+    val mostRewatched: List<com.ringo.list.data.EntryItem>
+)
 
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -394,6 +526,7 @@ private fun buildTextExport(state: AppState): String {
                     if (e.total > 0 || e.progress > 0) append(" — ${e.progressText()}")
                     if (e.rewatches > 0) append(" ↺×${e.rewatches}")
                     e.finishedAt?.let { append(" ✓${dateFmt.format(Date(it))}") }
+                    if (e.tags.isNotEmpty()) append(" [${e.tags.joinToString(", ")}]")
                     append("\n")
                 }
             }

@@ -1,5 +1,6 @@
 package com.ringo.list.ui
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,33 +19,62 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.ringo.list.data.SearchApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
 
-private object CoverCache {
+private object CoverMemoryCache {
     private val map = mutableMapOf<String, ImageBitmap?>()
     @Synchronized fun get(url: String): ImageBitmap? = map[url]
     @Synchronized fun put(url: String, bmp: ImageBitmap?) { map[url] = bmp }
     @Synchronized fun contains(url: String): Boolean = map.containsKey(url)
 }
 
-/** Loads a cover URL with a tiny in-memory cache; falls back to a letter placeholder. */
+private object CoverDiskCache {
+    private fun dir(context: Context): File =
+        File(context.cacheDir, "covers").apply { mkdirs() }
+
+    private fun fileFor(context: Context, url: String): File {
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir(context), hash)
+    }
+
+    fun read(context: Context, url: String): ByteArray? = runCatching {
+        val f = fileFor(context, url)
+        if (f.exists() && f.length() > 0) f.readBytes() else null
+    }.getOrNull()
+
+    fun write(context: Context, url: String, bytes: ByteArray) {
+        runCatching { fileFor(context, url).writeBytes(bytes) }
+    }
+}
+
+/** Loads a cover: memory cache → disk cache → network. Letter placeholder on failure. */
 @Composable
 fun CoverImage(
     url: String?,
     title: String,
     modifier: Modifier = Modifier
 ) {
-    var bitmap by remember(url) { mutableStateOf(url?.let { CoverCache.get(it) }) }
+    val context = LocalContext.current.applicationContext
+    var bitmap by remember(url) { mutableStateOf(url?.let { CoverMemoryCache.get(it) }) }
     LaunchedEffect(url) {
-        if (!url.isNullOrBlank() && bitmap == null && !CoverCache.contains(url)) {
-            val bytes = SearchApi.fetchCover(url)
-            val decoded = bytes?.let { raw ->
+        if (url.isNullOrBlank() || bitmap != null || CoverMemoryCache.contains(url)) return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) {
+            val bytes = CoverDiskCache.read(context, url)
+                ?: SearchApi.fetchCover(url)?.also { CoverDiskCache.write(context, url, it) }
+            bytes?.let { raw ->
                 runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap() }.getOrNull()
             }
-            CoverCache.put(url, decoded)
-            bitmap = decoded
         }
+        CoverMemoryCache.put(url, decoded)
+        bitmap = decoded
     }
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
