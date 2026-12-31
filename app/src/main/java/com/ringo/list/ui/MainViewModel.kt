@@ -86,33 +86,56 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             var matched = 0
             val unmatched = mutableListOf<String>()
-            // If Jikan fails 3x in a row (e.g. unreachable from this network),
-            // stop retrying it and go straight to AniList for the rest of the run.
-            var jikanBroken = false
+            // Jikan is unreachable from some networks (connect/timeout): trip to
+            // AniList immediately on a connect/timeout failure, remember it across
+            // runs, and probe Jikan once per run in case the network has changed.
+            var jikanBroken = snapshot.jikanUnreachable
+            var jikanProbePending = jikanBroken
             var consecutiveJikanFailures = 0
+            fun tripJikan() {
+                if (!jikanBroken) {
+                    jikanBroken = true
+                    RepoHolder.repo.setJikanUnreachable(true)
+                }
+                _fetchError.value = "Jikan unreachable from this network — using AniList instead"
+            }
             targets.forEachIndexed { index, entry ->
                 val source = sourceFor(entry.type)
                 val needsKey = source == SearchSource.SHOWS && snapshot.tmdbKey.isBlank()
                 if (!needsKey) {
                     var primaryOk = true
-                    val primaryResults = if (source == SearchSource.ANIME && jikanBroken) {
+                    var connectFailure = false
+                    val tryJikan = source != SearchSource.ANIME || !jikanBroken || jikanProbePending
+                    if (source == SearchSource.ANIME && jikanProbePending) jikanProbePending = false
+                    val primaryResults = if (!tryJikan) {
                         emptyList()
                     } else {
                         try {
                             SearchApi.search(source, entry.title, snapshot.tmdbKey)
                         } catch (e: Exception) {
                             primaryOk = false
+                            val msg = e.message ?: "request failed"
+                            val lower = msg.lowercase()
+                            connectFailure = lower.contains("connect") || lower.contains("timeout") ||
+                                lower.contains("unknownhost") || lower.contains("unreachable")
                             if (_fetchError.value == null) {
-                                _fetchError.value = "${source.label}: ${e.message ?: "request failed"}"
+                                _fetchError.value = "${source.label}: $msg"
                             }
                             emptyList()
                         }
                     }
-                    if (source == SearchSource.ANIME && !jikanBroken) {
+                    if (source == SearchSource.ANIME && tryJikan) {
                         if (primaryOk) {
                             consecutiveJikanFailures = 0
+                            if (jikanBroken) {
+                                jikanBroken = false
+                                RepoHolder.repo.setJikanUnreachable(false)
+                                _fetchError.value = null
+                            }
+                        } else if (connectFailure) {
+                            tripJikan()
                         } else if (++consecutiveJikanFailures >= 3) {
-                            jikanBroken = true
+                            tripJikan()
                         }
                     }
                     var result = TitleMatch.best(primaryResults, entry.title)

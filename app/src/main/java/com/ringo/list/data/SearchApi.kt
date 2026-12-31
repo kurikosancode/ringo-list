@@ -101,8 +101,8 @@ object SearchApi {
 
     private suspend fun get(url: String): JsonElement = runBlockingIO {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 15_000
+            connectTimeout = 10_000
+            readTimeout = 10_000
             requestMethod = "GET"
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "RingoList/1.0 (Android)")

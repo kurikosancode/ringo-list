@@ -83,5 +83,7 @@ data class AppState(
     val sortMode: SortMode = SortMode.UPDATED,
     val gridView: Boolean = false,
     val searchHistory: List<String> = emptyList(),
-    val lastExportedAt: Long? = null
+    val lastExportedAt: Long? = null,
+    /** Jikan was unreachable from this network; bulk fetch goes straight to AniList (probed once per run). */
+    val jikanUnreachable: Boolean = false
 )

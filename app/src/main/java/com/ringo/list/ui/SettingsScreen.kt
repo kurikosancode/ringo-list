@@ -269,9 +269,14 @@ fun SettingsScreen(
                 fetchError?.let { err ->
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Lookup problem: $err",
+                        if (err.startsWith("Jikan unreachable")) err else "Lookup problem: $err",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = if (err.startsWith("Jikan unreachable")) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
                 Spacer(Modifier.height(8.dp))

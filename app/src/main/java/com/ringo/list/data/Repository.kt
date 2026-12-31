@@ -289,6 +289,7 @@ class EntryRepository(context: Context) {
     }
 
     fun markExported() = update { it.copy(lastExportedAt = System.currentTimeMillis()) }
+    fun setJikanUnreachable(unreachable: Boolean) = update { it.copy(jikanUnreachable = unreachable) }
 
     // ---- settings ----
     fun setTmdbKey(value: String) = update { it.copy(tmdbKey = value.trim()) }
