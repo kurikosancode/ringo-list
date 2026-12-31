@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ringo.list.data.AppState
@@ -230,7 +233,11 @@ fun EditScreen(
         },
         bottomBar = {
             androidx.compose.material3.Surface(tonalElevation = 3.dp) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
                     Button(onClick = ::saveManual, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                         Text(if (isNew) "Add manually" else "Save changes")
                     }
@@ -345,7 +352,9 @@ fun EditScreen(
                 Text(
                     existing.synopsis,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(16.dp))
             }
@@ -427,38 +436,69 @@ fun EditScreen(
             }
             Spacer(Modifier.height(14.dp))
 
-            // Progress steppers
-            val unit = pluralUnit(type)
-            Text("Progress ($unit)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            // Progress: circular steppers around a centred Current field, compact Total beside it.
+            Text("Progress", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StepperButton("−") {
                     val cur = progressText.toIntOrNull() ?: 0
                     progressText = (cur - 1).coerceAtLeast(0).toString()
-                }) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                }
                 OutlinedTextField(
                     value = progressText,
                     onValueChange = { progressText = it.filter { c -> c.isDigit() } },
                     modifier = Modifier.weight(1f),
                     label = { Text("Current") },
+                    placeholder = { Text("0") },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
-                Text("  /  ", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = totalText,
-                    onValueChange = { totalText = it.filter { c -> c.isDigit() } },
-                    modifier = Modifier.weight(1f),
-                    label = { Text(if (type == EntryType.MOVIE) "Total (1)" else "Total (unknown = blank)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                TextButton(onClick = {
+                StepperButton("+") {
                     val cur = progressText.toIntOrNull() ?: 0
                     val tot = totalText.toIntOrNull() ?: Int.MAX_VALUE
                     progressText = (cur + 1).coerceAtMost(tot).toString()
-                }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                }
+                Text(
+                    "of",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = totalText,
+                    onValueChange = { totalText = it.filter { c -> c.isDigit() } },
+                    modifier = Modifier.width(88.dp),
+                    label = { Text("Total") },
+                    placeholder = { Text("—") },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true
+                )
             }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = run {
+                    val cur = progressText.toIntOrNull() ?: 0
+                    val tot = totalText.toIntOrNull()
+                    when {
+                        type == EntryType.MOVIE -> "1 = watched · 0 = not watched"
+                        tot != null && tot > 0 -> "$cur of $tot ${type.progressNoun}"
+                        cur > 0 -> "$cur ${type.progressNoun} so far"
+                        else -> "Unknown total? Leave Total blank."
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(14.dp))
 
             // Rating
@@ -483,7 +523,7 @@ fun EditScreen(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Year + started / finished dates
+            // Year + started / finished dates on one tidy row
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = yearText,
@@ -496,23 +536,24 @@ fun EditScreen(
                 OutlinedTextField(
                     value = startedText,
                     onValueChange = { startedText = it; startedError = false },
-                    modifier = Modifier.weight(1.3f),
-                    label = { Text("Started (yyyy-MM-dd)") },
+                    modifier = Modifier.weight(1.35f),
+                    label = { Text("Started") },
+                    placeholder = { Text("yyyy-MM-dd") },
                     isError = startedError,
                     supportingText = { if (startedError) Text("Use e.g. 2026-12-30") },
                     singleLine = true
                 )
+                OutlinedTextField(
+                    value = finishedText,
+                    onValueChange = { finishedText = it; finishedError = false },
+                    modifier = Modifier.weight(1.35f),
+                    label = { Text("Finished") },
+                    placeholder = { Text("yyyy-MM-dd") },
+                    isError = finishedError,
+                    supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
+                    singleLine = true
+                )
             }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = finishedText,
-                onValueChange = { finishedText = it; finishedError = false },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Finished (yyyy-MM-dd)") },
-                isError = finishedError,
-                supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
-                singleLine = true
-            )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = coverUrl,
@@ -682,10 +723,22 @@ private fun parseDate(text: String): Long? = runCatching {
     LocalDate.parse(text.trim()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 }.getOrNull()
 
-private fun pluralUnit(type: EntryType): String = when (type) {
-    EntryType.MANGA, EntryType.MANHWA, EntryType.MANHUA, EntryType.COMIC -> "chapters"
-    EntryType.MOVIE -> "watched?"
-    else -> "episodes"
+@Composable
+private fun StepperButton(label: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.Bold
+        )
+    }
 }
 
 @Composable
