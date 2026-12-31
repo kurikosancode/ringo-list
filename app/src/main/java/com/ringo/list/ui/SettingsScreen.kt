@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ringo.list.data.AppState
 import com.ringo.list.data.EntryType
+import com.ringo.list.data.PasteImport
 import com.ringo.list.data.Status
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.SimpleDateFormat
@@ -68,6 +70,10 @@ fun SettingsScreen(
     val clipboard = LocalClipboardManager.current
     var tmdbKey by remember(state.tmdbKey) { mutableStateOf(state.tmdbKey) }
     var showClearConfirm by remember { mutableStateOf(false) }
+
+    var showPaste by remember { mutableStateOf(false) }
+    var pasteText by remember { mutableStateOf("") }
+    var pasteType by remember { mutableStateOf(EntryType.ANIME) }
 
     var fetching by remember { mutableStateOf(false) }
     var fetchDone by remember { mutableStateOf(0) }
@@ -92,6 +98,7 @@ fun SettingsScreen(
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(vm.exportJson().toByteArray(Charsets.UTF_8))
             }
+            vm.markExported()
             Toast.makeText(context, "Backup exported", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
@@ -166,6 +173,29 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // Backup nudge: never exported, or titles changed since the last export.
+                val lastExport = state.lastExportedAt
+                val changedSince = lastExport?.let { le -> state.entries.count { it.updatedAt > le } }
+                when {
+                    lastExport == null -> {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Tip: you haven't exported a backup yet — JSON export keeps your list safe if you change phones.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    changedSince != null && changedSince > 0 -> {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "$changedSince changed since your last backup (${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(lastExport))}). Export again to keep it current.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {
@@ -192,6 +222,11 @@ fun SettingsScreen(
                     onClick = { malImportLauncher.launch(arrayOf("text/xml", "application/xml", "text/csv", "*/*")) },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Import MyAnimeList export") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showPaste = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Import titles from text") }
             }
 
             SectionCard("Covers") {
@@ -429,6 +464,71 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
+    }
+
+    if (showPaste) {
+        val readyCount = remember(pasteText, pasteType) { PasteImport.parse(pasteText, pasteType).size }
+        AlertDialog(
+            onDismissRequest = { showPaste = false },
+            title = { Text("Paste titles") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = pasteText,
+                        onValueChange = { pasteText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("One title per line…\nMarks work: (√) Done, (×) Dropped, ∆ favourite") },
+                        minLines = 5,
+                        maxLines = 10
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("Type for all:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EntryType.values().forEach { t ->
+                            androidx.compose.material3.FilterChip(
+                                selected = pasteType == t,
+                                onClick = { pasteType = t },
+                                label = { Text(t.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "$readyCount title(s) ready — duplicates already in your list are skipped.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val text = pasteText
+                        showPaste = false
+                        vm.pasteImport(text, pasteType) { added, skipped ->
+                            Toast.makeText(
+                                context,
+                                when {
+                                    added == 0 && skipped == 0 -> "No titles found in that text"
+                                    skipped > 0 -> "Imported $added, skipped $skipped already in your list"
+                                    else -> "Imported $added titles"
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        pasteText = ""
+                    },
+                    enabled = readyCount > 0
+                ) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPaste = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showRefreshConfirm) {

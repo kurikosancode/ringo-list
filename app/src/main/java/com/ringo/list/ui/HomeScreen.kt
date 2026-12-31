@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -53,18 +54,28 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +85,7 @@ import com.ringo.list.data.EntryItem
 import com.ringo.list.data.EntryType
 import com.ringo.list.data.SortMode
 import com.ringo.list.data.Status
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,7 +110,28 @@ fun HomeScreen(
 
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showBulkDelete by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val undoScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+
+    fun showUndo(message: String, onUndo: () -> Unit) {
+        undoScope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) onUndo()
+        }
+    }
+    fun dropWithUndo(entry: EntryItem) {
+        val snapshot = listOf(entry)
+        vm.setStatus(entry.id, Status.DROPPED)
+        showUndo("Dropped “${entry.title}”") { vm.restoreEntries(snapshot) }
+    }
 
     fun exitSelection() {
         selecting = false
@@ -108,6 +141,13 @@ fun HomeScreen(
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
     BackHandler(enabled = selecting) { exitSelection() }
+    BackHandler(enabled = searchOpen && !selecting) {
+        searchOpen = false
+        query = ""
+    }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) searchFocus.requestFocus()
+    }
 
     val counts = remember(state.entries) {
         Status.values().associateWith { st -> state.entries.count { it.status == st } }
@@ -145,6 +185,11 @@ fun HomeScreen(
                     .thenByDescending { it.finishedAt ?: 0L }
                     .thenByDescending { it.updatedAt }
             )
+            SortMode.LEAST_REMAINING -> base.sortedWith(
+                compareBy<EntryItem> { if (it.total > 0) it.total - it.progress else Int.MAX_VALUE }
+                    .thenByDescending { it.favorite }
+                    .thenByDescending { it.updatedAt }
+            )
         }
     }
 
@@ -162,11 +207,15 @@ fun HomeScreen(
     val context = LocalContext.current
     var pick by remember { mutableStateOf<EntryItem?>(null) }
     fun choosePick(excludeId: String? = null) {
-        val pool = state.entries.filter { it.status == Status.WANT && it.id != excludeId }
-        when {
-            state.entries.none { it.status == Status.WANT } ->
-                Toast.makeText(context, "Nothing in Want to pick from", Toast.LENGTH_SHORT).show()
-            pool.isNotEmpty() -> pick = pool.random()
+        // Respect current filters: Done/Watching tabs pick from that tab (rewatch/continue),
+        // otherwise pick from Want within the filtered list.
+        val poolAll = if (tab == Status.DONE || tab == Status.WATCHING) filtered
+            else filtered.filter { it.status == Status.WANT }
+        val pool = poolAll.filter { it.id != excludeId }
+        if (pool.isEmpty()) {
+            Toast.makeText(context, "Nothing to pick in this view", Toast.LENGTH_SHORT).show()
+        } else {
+            pick = pool.random()
         }
     }
 
@@ -176,7 +225,23 @@ fun HomeScreen(
 
     val selectedEntries = state.entries.filter { it.id in selectedIds }
 
+    fun bulkDropWithUndo() {
+        val snapshot = selectedEntries.toList()
+        if (snapshot.isEmpty()) return
+        snapshot.forEach { vm.setStatus(it.id, Status.DROPPED) }
+        exitSelection()
+        showUndo("Dropped ${snapshot.size} titles") { vm.restoreEntries(snapshot) }
+    }
+    fun bulkDeleteWithUndo() {
+        val snapshot = selectedEntries.toList()
+        if (snapshot.isEmpty()) return
+        snapshot.forEach { vm.delete(it.id) }
+        exitSelection()
+        showUndo("Deleted ${snapshot.size} titles") { vm.restoreEntries(snapshot) }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             // Compact single-row header to maximise list space.
             Row(
@@ -216,18 +281,69 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                     ) { Text("▲") }
                     TextButton(
-                        onClick = {
-                            selectedEntries.forEach { vm.setStatus(it.id, Status.DROPPED) }
-                            exitSelection()
-                        },
+                        onClick = { bulkDropWithUndo() },
                         enabled = selectedIds.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                     ) { Text("Drop") }
                     TextButton(
-                        onClick = { showBulkDelete = true },
+                        onClick = { bulkDeleteWithUndo() },
                         enabled = selectedIds.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                     ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                } else if (searchOpen) {
+                    IconButton(
+                        onClick = {
+                            searchOpen = false
+                            query = ""
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            "Search your list",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
                 } else {
                     Text(
                         "Ringo List",
@@ -236,6 +352,9 @@ fun HomeScreen(
                         modifier = Modifier.padding(start = 8.dp)
                     )
                     Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { searchOpen = true }) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                    }
                     OverflowMenu(
                         currentSort = state.sortMode,
                         gridView = state.gridView,
@@ -323,53 +442,6 @@ fun HomeScreen(
                 }
             }
 
-            // Slim pill search (Sort / Select / Pick live in the header ⋮ menu).
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(21.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(21.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    decorationBox = { inner ->
-                        Box {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "Search your list",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            inner()
-                        }
-                    }
-                )
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
             if (continueEntries.isNotEmpty()) {
                 Shelf(
                     title = "Continue watching",
@@ -409,7 +481,7 @@ fun HomeScreen(
                 }
             } else if (state.gridView) {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 110.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp, top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -425,6 +497,7 @@ fun HomeScreen(
                             onIncrement = { vm.incrementProgress(entry.id) },
                             onToggleFavorite = { vm.setFavorite(entry.id, !entry.favorite) },
                             onSetStatus = { vm.setStatus(entry.id, it) },
+                            onDrop = { dropWithUndo(entry) },
                             onEdit = { onOpen(entry) }
                         )
                     }
@@ -445,6 +518,7 @@ fun HomeScreen(
                             onIncrement = { vm.incrementProgress(entry.id) },
                             onToggleFavorite = { vm.setFavorite(entry.id, !entry.favorite) },
                             onSetStatus = { vm.setStatus(entry.id, it) },
+                            onDrop = { dropWithUndo(entry) },
                             onEdit = { onOpen(entry) }
                         )
                     }
@@ -500,9 +574,24 @@ fun HomeScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    vm.setStatus(picked.id, Status.WATCHING)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    when (picked.status) {
+                        Status.DONE -> vm.startRewatch(picked.id)
+                        Status.WATCHING -> onOpen(picked)
+                        Status.DROPPED -> vm.setStatus(picked.id, Status.WANT)
+                        Status.WANT -> vm.setStatus(picked.id, Status.WATCHING)
+                    }
                     pick = null
-                }) { Text("Start watching") }
+                }) {
+                    Text(
+                        when (picked.status) {
+                            Status.DONE -> "Start rewatch"
+                            Status.WATCHING -> "Continue"
+                            Status.DROPPED -> "Move to Want"
+                            Status.WANT -> "Start watching"
+                        }
+                    )
+                }
             },
             dismissButton = {
                 Row {
@@ -513,23 +602,6 @@ fun HomeScreen(
         )
     }
 
-    if (showBulkDelete) {
-        AlertDialog(
-            onDismissRequest = { showBulkDelete = false },
-            title = { Text("Delete ${selectedIds.size} titles?") },
-            text = { Text("This removes the selected titles from your list. This can't be undone (unless you have a backup).") },
-            confirmButton = {
-                TextButton(onClick = {
-                    selectedIds.forEach { vm.delete(it) }
-                    showBulkDelete = false
-                    exitSelection()
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBulkDelete = false }) { Text("Cancel") }
-            }
-        )
-    }
 }
 
 @Composable
@@ -664,42 +736,49 @@ private fun EntryActionsMenu(
     onIncrement: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
+    onDrop: () -> Unit,
     onEdit: () -> Unit
 ) {
     val noun = if (entry.type.isReadType) "chapter" else "episode"
+    val haptic = LocalHapticFeedback.current
+    fun act(block: () -> Unit) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        block()
+        onDismiss()
+    }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (showIncrement) {
             DropdownMenuItem(
                 text = { Text(if (entry.type == EntryType.MOVIE) "Mark watched" else "+1 $noun (${entry.progressText()})") },
-                onClick = { onIncrement(); onDismiss() }
+                onClick = { act(onIncrement) }
             )
         }
         DropdownMenuItem(
             text = { Text(if (entry.favorite) "Remove ▲ Recommended" else "Mark ▲ Recommended") },
-            onClick = { onToggleFavorite(); onDismiss() }
+            onClick = { act(onToggleFavorite) }
         )
         if (entry.status != Status.WATCHING) {
             DropdownMenuItem(
                 text = { Text("Mark Watching") },
-                onClick = { onSetStatus(Status.WATCHING); onDismiss() }
+                onClick = { act { onSetStatus(Status.WATCHING) } }
             )
         }
         if (entry.status != Status.DONE) {
             DropdownMenuItem(
                 text = { Text("Mark Done") },
-                onClick = { onSetStatus(Status.DONE); onDismiss() }
+                onClick = { act { onSetStatus(Status.DONE) } }
             )
         }
         if (entry.status != Status.DROPPED) {
             DropdownMenuItem(
                 text = { Text("Drop") },
-                onClick = { onSetStatus(Status.DROPPED); onDismiss() }
+                onClick = { act(onDrop) }
             )
         }
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Edit details") },
-            onClick = { onEdit(); onDismiss() }
+            onClick = { act(onEdit) }
         )
     }
 }
@@ -715,10 +794,12 @@ private fun EntryRow(
     onIncrement: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
+    onDrop: () -> Unit,
     onEdit: () -> Unit
 ) {
     val showIncrement = !entry.isComplete && entry.status != Status.DROPPED && entry.status != Status.DONE
     var menuExpanded by remember(entry.id) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     Box {
         Row(
             modifier = Modifier
@@ -828,7 +909,10 @@ private fun EntryRow(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable(onClick = onIncrement),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onIncrement()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -848,6 +932,7 @@ private fun EntryRow(
             onIncrement = onIncrement,
             onToggleFavorite = onToggleFavorite,
             onSetStatus = onSetStatus,
+            onDrop = onDrop,
             onEdit = onEdit
         )
     }
@@ -864,6 +949,7 @@ private fun GridCard(
     onIncrement: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
+    onDrop: () -> Unit,
     onEdit: () -> Unit
 ) {
     val showIncrement = !entry.isComplete && entry.status != Status.DROPPED && entry.status != Status.DONE
@@ -956,6 +1042,7 @@ private fun GridCard(
             onIncrement = onIncrement,
             onToggleFavorite = onToggleFavorite,
             onSetStatus = onSetStatus,
+            onDrop = onDrop,
             onEdit = onEdit
         )
     }

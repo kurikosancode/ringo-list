@@ -6,8 +6,10 @@ import com.ringo.list.data.AppState
 import com.ringo.list.data.EntryItem
 import com.ringo.list.data.EntryType
 import com.ringo.list.data.MalImport
+import com.ringo.list.data.PasteImport
 import com.ringo.list.data.RepoHolder
 import com.ringo.list.data.SearchApi
+import com.ringo.list.data.SearchResult
 import com.ringo.list.data.SearchSource
 import com.ringo.list.data.SortMode
 import com.ringo.list.data.Status
@@ -42,6 +44,13 @@ class MainViewModel : ViewModel() {
     fun importJson(raw: String): Boolean = RepoHolder.repo.importJson(raw)
     fun bulkFavoriteStars(): Int = RepoHolder.repo.bulkFavoriteStars()
     fun mergeEntries(idA: String, idB: String) = RepoHolder.repo.mergeEntries(idA, idB)
+    fun restoreEntries(snapshots: List<EntryItem>) = RepoHolder.repo.restoreEntries(snapshots)
+    fun startRewatch(id: String) = RepoHolder.repo.startRewatch(id)
+    fun markExported() = RepoHolder.repo.markExported()
+
+    /** Applies a user-chosen search result to an entry (cover picker in Edit). */
+    fun applyMeta(entry: EntryItem, result: SearchResult) =
+        RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis)
 
     private fun sourceFor(type: EntryType): SearchSource = when (type) {
         EntryType.ANIME -> SearchSource.ANIME
@@ -97,28 +106,33 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    /** Single-entry metadata refresh (Edit screen button). Result message on main thread. */
-    fun refreshEntry(entry: EntryItem, onResult: (String) -> Unit) {
+    /**
+     * Top search candidates for an entry (cover picker in Edit).
+     * Callback (candidates, errorMessage) on the main thread; errorMessage null on success.
+     */
+    fun searchCandidates(entry: EntryItem, onResult: (List<SearchResult>, String?) -> Unit) {
         val tmdbKey = state.value.tmdbKey
         val source = sourceFor(entry.type)
         viewModelScope.launch(Dispatchers.IO) {
-            val message = when {
+            val (candidates, error) = when {
                 source == SearchSource.SHOWS && tmdbKey.isBlank() ->
-                    "Add a TMDB key in Settings to refresh this one"
-                else -> {
-                    val result = runCatching {
-                        SearchApi.search(source, entry.title, tmdbKey)
-                            .firstOrNull { titlesMatch(it.title, entry.title) }
-                    }.getOrNull()
-                    if (result != null) {
-                        RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis)
-                        "Updated from ${source.label}"
-                    } else {
-                        "No good match found online"
-                    }
+                    emptyList<SearchResult>() to "Add a TMDB key in Settings to look this up"
+                else -> runCatching {
+                    SearchApi.search(source, entry.title, tmdbKey).take(3) to null
+                }.getOrElse { e ->
+                    emptyList<SearchResult>() to (e.message ?: "Search failed. Check your connection.")
                 }
             }
-            withContext(Dispatchers.Main) { onResult(message) }
+            withContext(Dispatchers.Main) { onResult(candidates, error) }
+        }
+    }
+
+    /** Imports a pasted plain-text title list. Callback (added, skippedDuplicates) on main. */
+    fun pasteImport(raw: String, defaultType: EntryType, onResult: (added: Int, skipped: Int) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = runCatching { PasteImport.parse(raw, defaultType) }.getOrDefault(emptyList())
+            val (added, skipped) = if (parsed.isEmpty()) 0 to 0 else RepoHolder.repo.addImportedMal(parsed)
+            withContext(Dispatchers.Main) { onResult(added, skipped) }
         }
     }
 

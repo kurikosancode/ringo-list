@@ -230,16 +230,48 @@ class EntryRepository(context: Context) {
             })
         }
 
-    /** Adds MAL-imported entries, skipping same-type loose-title duplicates. Returns (added, skipped). */
+    /** Adds imported entries, skipping same-type loose-title duplicates (existing or within the import). Returns (added, skipped). */
     fun addImportedMal(imported: List<EntryItem>): Pair<Int, Int> {
         val existingKeys = _state.value.entries.map { it.type to normalizeTitle(it.title) }.toSet()
-        val fresh = imported.filter { (it.type to normalizeTitle(it.title)) !in existingKeys }
+        val seen = mutableSetOf<Pair<EntryType, String>>()
+        val fresh = imported.filter { e ->
+            val k = e.type to normalizeTitle(e.title)
+            k !in existingKeys && seen.add(k)
+        }
         val skipped = imported.size - fresh.size
         if (fresh.isNotEmpty()) {
             update { s -> s.copy(entries = fresh + s.entries) }
         }
         return fresh.size to skipped
     }
+
+    /** Restores exact snapshots (undo for drop/delete): fields and timestamps preserved. */
+    fun restoreEntries(snapshots: List<EntryItem>) {
+        if (snapshots.isEmpty()) return
+        val byId = snapshots.associateBy { it.id }
+        update { s ->
+            val restoredExisting = s.entries.map { byId[it.id] ?: it }
+            val missing = snapshots.filter { snap -> s.entries.none { it.id == snap.id } }
+            s.copy(entries = restoredExisting + missing)
+        }
+    }
+
+    /** Starts a rewatch from Home/Pick dialog: counter +1, progress reset, status Watching. */
+    fun startRewatch(id: String) = update { s ->
+        val now = System.currentTimeMillis()
+        s.copy(entries = s.entries.map { e ->
+            if (e.id != id) e else e.copy(
+                rewatches = e.rewatches + 1,
+                progress = 0,
+                status = Status.WATCHING,
+                startedAt = now,
+                finishedAt = null,
+                updatedAt = now
+            )
+        })
+    }
+
+    fun markExported() = update { it.copy(lastExportedAt = System.currentTimeMillis()) }
 
     // ---- settings ----
     fun setTmdbKey(value: String) = update { it.copy(tmdbKey = value.trim()) }

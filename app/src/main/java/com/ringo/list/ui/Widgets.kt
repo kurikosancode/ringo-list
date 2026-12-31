@@ -31,6 +31,7 @@ fun StarRow(rating: Int, small: Boolean = false) {
 /** Tappable 0-5 star picker used in the edit form. Tapping the current rating clears it. */
 @Composable
 fun StarPicker(rating: Int, onPick: (Int) -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Row(modifier = Modifier.padding(vertical = 2.dp)) {
         repeat(5) { i ->
             val value = i + 1
@@ -40,7 +41,10 @@ fun StarPicker(rating: Int, onPick: (Int) -> Unit) {
                 color = if (i < rating) Color(0xFFF2A93B) else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(40.dp)
-                    .clickable { onPick(if (rating == value) 0 else value) }
+                    .clickable {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        onPick(if (rating == value) 0 else value)
+                    }
                     .padding(top = 2.dp)
             )
         }

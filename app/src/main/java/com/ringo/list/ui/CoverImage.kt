@@ -76,8 +76,22 @@ fun CoverImage(
         CoverMemoryCache.put(url, decoded)
         bitmap = decoded
     }
+    // Placeholder tint hashed from the title so letter tiles aren't all the same beige.
+    val placeholderColors = listOf(
+        androidx.compose.ui.graphics.Color(0xFFF6D9D9),
+        androidx.compose.ui.graphics.Color(0xFFDCEBD9),
+        androidx.compose.ui.graphics.Color(0xFFD9E4F5),
+        androidx.compose.ui.graphics.Color(0xFFF5EAD9),
+        androidx.compose.ui.graphics.Color(0xFFE7DFF5),
+        androidx.compose.ui.graphics.Color(0xFFD9F0ED)
+    )
+    val placeholderColor = placeholderColors[
+        kotlin.math.abs(title.lowercase().hashCode()) % placeholderColors.size
+    ]
     Box(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier.background(
+            if (bitmap == null) placeholderColor else MaterialTheme.colorScheme.surfaceVariant
+        ),
         contentAlignment = Alignment.Center
     ) {
         val bmp = bitmap
@@ -88,7 +102,7 @@ fun CoverImage(
                 text = title.trim().firstOrNull()?.uppercase() ?: "?",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = androidx.compose.ui.graphics.Color(0xFF55484B)
             )
         }
     }

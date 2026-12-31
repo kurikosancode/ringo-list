@@ -31,7 +31,8 @@ enum class SortMode(val label: String) {
     TITLE("Title A-Z"),
     RATING("Highest rated"),
     PROGRESS("Most progress"),
-    FINISHED("Recently finished")
+    FINISHED("Recently finished"),
+    LEAST_REMAINING("Least remaining")
 }
 
 @Serializable
@@ -79,5 +80,6 @@ data class AppState(
     val tmdbKey: String = "",
     val sortMode: SortMode = SortMode.UPDATED,
     val gridView: Boolean = false,
-    val searchHistory: List<String> = emptyList()
+    val searchHistory: List<String> = emptyList(),
+    val lastExportedAt: Long? = null
 )

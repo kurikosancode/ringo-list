@@ -11,7 +11,7 @@ import com.ringo.list.data.EntryItem
 
 sealed interface Screen {
     data object Home : Screen
-    data class Edit(val entryId: String?) : Screen
+    data class Edit(val entryId: String?, val shareText: String? = null) : Screen
     data object Settings : Screen
 }
 
@@ -19,6 +19,15 @@ sealed interface Screen {
 fun AppRoot(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+
+    val sharedText by com.ringo.list.ShareHolder.text.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(sharedText) {
+        val text = sharedText
+        if (!text.isNullOrBlank()) {
+            screen = Screen.Edit(null, shareText = text)
+            com.ringo.list.ShareHolder.clear()
+        }
+    }
 
     BackHandler(enabled = screen !is Screen.Home) {
         screen = Screen.Home
@@ -38,6 +47,8 @@ fun AppRoot(vm: MainViewModel) {
                 vm = vm,
                 state = state,
                 existing = existing,
+                initialQuery = s.shareText.orEmpty(),
+                initialTitle = s.shareText?.lines()?.firstOrNull()?.trim()?.take(60).orEmpty(),
                 onDone = { screen = Screen.Home }
             )
         }

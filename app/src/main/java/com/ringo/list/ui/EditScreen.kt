@@ -70,6 +70,8 @@ fun EditScreen(
     vm: MainViewModel,
     state: AppState,
     existing: EntryItem?,
+    initialQuery: String = "",
+    initialTitle: String = "",
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
@@ -77,7 +79,7 @@ fun EditScreen(
     val isNew = existing == null
 
     // ---- manual form state ----
-    var title by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var title by remember(existing?.id) { mutableStateOf(existing?.title ?: initialTitle) }
     var type by remember(existing?.id) { mutableStateOf(existing?.type ?: EntryType.ANIME) }
     var status by remember(existing?.id) { mutableStateOf(existing?.status ?: Status.WANT) }
     var yearText by remember(existing?.id) { mutableStateOf(existing?.year?.toString().orEmpty()) }
@@ -105,6 +107,7 @@ fun EditScreen(
     var startedError by remember { mutableStateOf(false) }
     var tagsText by remember(existing?.id) { mutableStateOf(existing?.tags?.joinToString(", ").orEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
+    var refreshCandidates by remember { mutableStateOf<List<SearchResult>?>(null) }
     val currentState by androidx.compose.runtime.rememberUpdatedState(state)
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     var titleError by remember { mutableStateOf(false) }
@@ -112,7 +115,7 @@ fun EditScreen(
 
     // ---- online search state (new entries only) ----
     var source by remember { mutableStateOf(SearchSource.ANIME) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf(initialQuery) }
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
@@ -137,6 +140,11 @@ fun EditScreen(
                 searching = false
             }
         }
+    }
+
+    // Arrived via share sheet: run the search for the shared text right away.
+    androidx.compose.runtime.LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank()) runSearch(initialQuery)
     }
 
     fun quickAdd(result: SearchResult) {
@@ -347,16 +355,13 @@ fun EditScreen(
                     onClick = {
                         if (refreshing) return@OutlinedButton
                         refreshing = true
-                        vm.refreshEntry(existing) { message ->
+                        vm.searchCandidates(existing) { candidates, error ->
                             refreshing = false
-                            // Sync form fields from the refreshed entry.
-                            val refreshed = currentState.entries.firstOrNull { it.id == existing.id }
-                            if (refreshed != null) {
-                                yearText = refreshed.year?.toString() ?: yearText
-                                if (refreshed.total > 0) totalText = refreshed.total.toString()
-                                if (!refreshed.coverUrl.isNullOrBlank()) coverUrl = refreshed.coverUrl
+                            if (error != null) {
+                                Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                            } else {
+                                refreshCandidates = candidates
                             }
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -582,6 +587,72 @@ fun EditScreen(
                 Spacer(Modifier.height(16.dp))
             }
             Spacer(Modifier.height(40.dp))
+        }
+    }
+
+    existing?.let { target ->
+        refreshCandidates?.let { candidates ->
+            AlertDialog(
+                onDismissRequest = { refreshCandidates = null },
+                title = { Text("Choose the right match") },
+                text = {
+                    Column {
+                        if (candidates.isEmpty()) {
+                            Text(
+                                "No matches found online for this title.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            candidates.forEach { result ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .clickable {
+                                            vm.applyMeta(target, result)
+                                            val refreshed = currentState.entries.firstOrNull { it.id == target.id }
+                                            if (refreshed != null) {
+                                                yearText = refreshed.year?.toString() ?: yearText
+                                                if (refreshed.total > 0) totalText = refreshed.total.toString()
+                                                if (!refreshed.coverUrl.isNullOrBlank()) coverUrl = refreshed.coverUrl
+                                            }
+                                            Toast.makeText(context, "Updated from online match", Toast.LENGTH_SHORT).show()
+                                            refreshCandidates = null
+                                        }
+                                        .padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CoverImage(
+                                        url = result.coverUrl,
+                                        title = result.title,
+                                        modifier = Modifier.size(width = 40.dp, height = 58.dp).clip(RoundedCornerShape(8.dp))
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(result.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            buildString {
+                                                append(result.type.label)
+                                                result.year?.let { append(" • $it") }
+                                                if (result.total > 0) append(" • ${result.total} ${result.type.progressNoun}")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { refreshCandidates = null }) { Text("Cancel") }
+                }
+            )
         }
     }
 
