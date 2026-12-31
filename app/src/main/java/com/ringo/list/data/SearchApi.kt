@@ -79,16 +79,29 @@ object TitleMatch {
         ) return 1f
         val entryTokens = tokens(entryTitle)
         if (entryTokens.isEmpty()) return 0f
-        fun dice(other: String): Float {
+        fun scoreOther(other: String): Float {
             val otherTokens = tokens(other)
             if (otherTokens.isEmpty()) return 0f
             // Single-token titles are too easy to false-match ("Horizon" vs "Log Horizon"):
             // for those, only the exact normalized equality above counts.
             if (entryTokens.size == 1 || otherTokens.size == 1) return 0f
             val shared = entryTokens.intersect(otherTokens).size
-            return 2f * shared / (entryTokens.size + otherTokens.size)
+            val dice = 2f * shared / (entryTokens.size + otherTokens.size)
+            // Abbreviated entry titles ("Chillin' in My 30s" for "...after Getting Fired
+            // from the Demon King's Army") score low on Dice because the real title is
+            // long, even though every entry word is present. Containment rescues those.
+            val containment = shared.toFloat() / minOf(entryTokens.size, otherTokens.size)
+            var best = maxOf(dice, containment * 0.85f)
+            val normalizedEntry = normalized(entryTitle)
+            if (normalizedEntry.length >= 10 && normalized(other).contains(normalizedEntry)) {
+                best = maxOf(best, 0.8f)
+            }
+            return best
         }
-        return maxOf(dice(candidate.title), if (candidate.altTitle.isNotBlank()) dice(candidate.altTitle) else 0f)
+        return maxOf(
+            scoreOther(candidate.title),
+            if (candidate.altTitle.isNotBlank()) scoreOther(candidate.altTitle) else 0f
+        )
     }
 
     /** Best-scoring candidate at or above [threshold], or null. */
@@ -186,9 +199,9 @@ object SearchApi {
      * AniList search — used as a fallback when Jikan is unreachable or finds no
      * good match. Free, no key. Returns the same SearchResult shape.
      */
-    suspend fun searchAniList(q: String): List<SearchResult> {
+    suspend fun searchAniList(q: String, mediaType: String = "ANIME"): List<SearchResult> {
         val escapedSearch = "\"" + q.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        val gql = "query (\$search: String) { Page(perPage: 10) { media(search: \$search, type: ANIME, sort: SEARCH_MATCH) { id title { english romaji } coverImage { large } episodes seasonYear format genres description } } }"
+        val gql = "query (\$search: String) { Page(perPage: 10) { media(search: \$search, type: $mediaType, sort: SEARCH_MATCH) { id title { english romaji } coverImage { large } episodes seasonYear format genres description } } }"
         val body = "{\"query\": \"$gql\", \"variables\": {\"search\": $escapedSearch}}"
         val root = postJson("https://graphql.anilist.co", body)
         val media = root.jsonObject.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
@@ -227,7 +240,9 @@ object SearchApi {
             val english = item.str("title_english")
             val romaji = item.str("title")
             val title = english ?: romaji ?: return@mapNotNull null
-            val altTitle = if (english != null && romaji != null && romaji != english) romaji else ""
+            val altTitle = (listOfNotNull(romaji) +
+                item.arr("titles").orEmpty().mapNotNull { it.jsonObject.str("title") })
+                .filter { it != title }.distinct().joinToString(" ")
             val images = item.obj("images")?.obj("jpg")
             val cover = images?.str("large_image_url") ?: images?.str("image_url")
             val typeName = item.str("type")?.uppercase().orEmpty()
@@ -256,8 +271,20 @@ object SearchApi {
         return data.mapNotNull { el ->
             val item = el.jsonObject
             val attrs = item.obj("attributes") ?: return@mapNotNull null
-            val title = localeText(attrs["title"], "en").takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
+            // English title often lives only in altTitles (e.g. "Absolute Reign" is
+            // altTitle of Jeoldae Gunrim) — use it, and keep every other title as altTitle.
+            val titleValues = (attrs["title"] as? JsonObject)?.values
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            val altValues = attrs.arr("altTitles").orEmpty().flatMap { altEl ->
+                altEl.jsonObject.values.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            }
+            val altEn = attrs.arr("altTitles")?.firstNotNullOfOrNull { altEl ->
+                localeText(altEl.jsonObject, "en").takeIf { it.isNotBlank() }
+            }
+            val title = localeText(attrs["title"], "en").ifBlank { altEn.orEmpty() }
+                .ifBlank { titleValues.firstOrNull().orEmpty() }
+                .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val altTitle = (titleValues + altValues).filter { it != title }.distinct().joinToString(" ")
             val mangaId = item.str("id").orEmpty()
             var cover: String? = null
             item.arr("relationships")?.forEach { rel ->
@@ -275,9 +302,6 @@ object SearchApi {
                 "ja" -> EntryType.MANGA
                 else -> EntryType.COMIC
             }
-            val altTitle = (attrs["title"] as? JsonObject)?.values
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                ?.firstOrNull { it != title && it.isNotBlank() }.orEmpty()
             val genreNames = attrs.arr("tags").orEmpty().mapNotNull { tagEl ->
                 val tagAttrs = tagEl.jsonObject.obj("attributes")
                 if (tagAttrs?.str("group") == "genre") {

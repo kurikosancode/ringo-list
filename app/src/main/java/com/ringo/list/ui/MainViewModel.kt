@@ -143,11 +143,29 @@ class MainViewModel : ViewModel() {
                         val aniResults = try {
                             SearchApi.searchAniList(entry.title)
                         } catch (e: Exception) {
-                            if (_fetchError.value == null) {
-                                _fetchError.value = "AniList: ${e.message ?: "request failed"}"
+                            if ((e.message ?: "").contains("429")) {
+                                // AniList rate limit (shared IPs): one retry after a pause.
+                                delay(3000)
+                                runCatching { SearchApi.searchAniList(entry.title) }.getOrDefault(emptyList())
+                            } else {
+                                if (_fetchError.value == null) {
+                                    _fetchError.value = "AniList: ${e.message ?: "request failed"}"
+                                }
+                                emptyList()
                             }
-                            emptyList()
                         }
+                        result = TitleMatch.best(aniResults, entry.title)
+                        if (result == null) {
+                            // No anime adaptation (e.g. Fire Punch): borrow the manga cover.
+                            val mdResults = runCatching {
+                                SearchApi.search(SearchSource.MANGA, entry.title, snapshot.tmdbKey)
+                            }.getOrDefault(emptyList())
+                            result = TitleMatch.best(mdResults, entry.title)
+                        }
+                    } else if (result == null && source == SearchSource.MANGA) {
+                        val aniResults = runCatching {
+                            SearchApi.searchAniList(entry.title, "MANGA")
+                        }.getOrDefault(emptyList())
                         result = TitleMatch.best(aniResults, entry.title)
                     }
                     if (result != null) {
