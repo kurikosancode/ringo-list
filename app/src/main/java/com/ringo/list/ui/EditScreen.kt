@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +63,7 @@ import com.ringo.list.data.SearchResult
 import com.ringo.list.data.SearchSource
 import com.ringo.list.data.Status
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -110,6 +111,8 @@ fun EditScreen(
     var startedError by remember { mutableStateOf(false) }
     var tagsText by remember(existing?.id) { mutableStateOf(existing?.tags?.joinToString(", ").orEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
+    var showDupConfirm by remember { mutableStateOf(false) }
+    var dupTitle by remember { mutableStateOf("") }
     var refreshCandidates by remember { mutableStateOf<List<SearchResult>?>(null) }
     val currentState by androidx.compose.runtime.rememberUpdatedState(state)
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
@@ -163,12 +166,23 @@ fun EditScreen(
         onDone()
     }
 
-    fun saveManual() {
+    fun saveManual(force: Boolean = false) {
         if (title.isBlank()) {
             titleError = true
             return
         }
         titleError = false
+        if (!force) {
+            val dup = state.entries.firstOrNull { e ->
+                e.id != existing?.id && e.type == type &&
+                    looseKey(e.title) == looseKey(title.trim()) && looseKey(title.trim()).isNotEmpty()
+            }
+            if (dup != null) {
+                dupTitle = dup.title
+                showDupConfirm = true
+                return
+            }
+        }
         val parsedFinished = if (finishedText.isBlank()) null else parseDate(finishedText)
         if (finishedText.isNotBlank() && parsedFinished == null) {
             finishedError = true
@@ -238,7 +252,7 @@ fun EditScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Button(onClick = ::saveManual, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Button(onClick = { saveManual() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                         Text(if (isNew) "Add manually" else "Save changes")
                     }
                 }
@@ -409,6 +423,20 @@ fun EditScreen(
                     FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
                 }
             }
+
+            existing?.genres?.takeIf { it.isNotEmpty() }?.let { genres ->
+                Spacer(Modifier.height(12.dp))
+                Text("Genres", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    genres.forEach { g ->
+                        FilterChip(selected = false, enabled = false, onClick = {}, label = { Text(g) })
+                    }
+                }
+            }
             Spacer(Modifier.height(14.dp))
 
             // Status
@@ -436,17 +464,13 @@ fun EditScreen(
             }
             Spacer(Modifier.height(14.dp))
 
-            // Progress: circular steppers around a centred Current field, compact Total beside it.
+            // Progress: two clean fields + slider when the total is known (no steppers).
             Text("Progress", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StepperButton("−") {
-                    val cur = progressText.toIntOrNull() ?: 0
-                    progressText = (cur - 1).coerceAtLeast(0).toString()
-                }
                 OutlinedTextField(
                     value = progressText,
                     onValueChange = { progressText = it.filter { c -> c.isDigit() } },
@@ -460,11 +484,6 @@ fun EditScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
-                StepperButton("+") {
-                    val cur = progressText.toIntOrNull() ?: 0
-                    val tot = totalText.toIntOrNull() ?: Int.MAX_VALUE
-                    progressText = (cur + 1).coerceAtMost(tot).toString()
-                }
                 Text(
                     "of",
                     style = MaterialTheme.typography.bodyMedium,
@@ -473,7 +492,7 @@ fun EditScreen(
                 OutlinedTextField(
                     value = totalText,
                     onValueChange = { totalText = it.filter { c -> c.isDigit() } },
-                    modifier = Modifier.width(88.dp),
+                    modifier = Modifier.weight(1f),
                     label = { Text("Total") },
                     placeholder = { Text("—") },
                     textStyle = MaterialTheme.typography.titleMedium.copy(
@@ -482,6 +501,17 @@ fun EditScreen(
                     ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
+                )
+            }
+            val totalValue = totalText.toIntOrNull()
+            if (totalValue != null && totalValue > 0) {
+                val currentValue = (progressText.toIntOrNull() ?: 0).coerceIn(0, totalValue)
+                Slider(
+                    value = currentValue.toFloat(),
+                    onValueChange = { progressText = it.roundToInt().toString() },
+                    valueRange = 0f..totalValue.toFloat(),
+                    steps = if (totalValue in 2..50) totalValue - 1 else 0,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -697,6 +727,23 @@ fun EditScreen(
         }
     }
 
+    if (showDupConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDupConfirm = false },
+            title = { Text("Similar title exists") },
+            text = { Text("“$dupTitle” is already in your list (${type.label}). Save this as a separate entry anyway?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDupConfirm = false
+                    saveManual(force = true)
+                }) { Text("Save anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDupConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showDeleteConfirm && existing != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -716,30 +763,14 @@ fun EditScreen(
     }
 }
 
+private fun looseKey(title: String): String = title.lowercase().filter { it.isLetterOrDigit() }
+
 private fun formatDate(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
 private fun parseDate(text: String): Long? = runCatching {
     LocalDate.parse(text.trim()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 }.getOrNull()
-
-@Composable
-private fun StepperButton(label: String, onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
 
 @Composable
 private fun SearchResultRow(result: SearchResult, onClick: () -> Unit) {

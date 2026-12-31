@@ -50,7 +50,9 @@ class MainViewModel : ViewModel() {
 
     /** Applies a user-chosen search result to an entry (cover picker in Edit). */
     fun applyMeta(entry: EntryItem, result: SearchResult) =
-        RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis)
+        RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
+
+    fun completeEntry(id: String) = RepoHolder.repo.completeEntry(id)
 
     private fun sourceFor(type: EntryType): SearchSource = when (type) {
         EntryType.ANIME -> SearchSource.ANIME
@@ -88,9 +90,9 @@ class MainViewModel : ViewModel() {
                     }.getOrNull()
                     if (result != null) {
                         if (mode == FetchMode.MISSING_COVERS) {
-                            RepoHolder.repo.updateFetchedMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis)
+                            RepoHolder.repo.updateFetchedMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
                         } else {
-                            RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis)
+                            RepoHolder.repo.refreshMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
                         }
                         matched++
                     } else {

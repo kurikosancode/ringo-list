@@ -156,14 +156,15 @@ class EntryRepository(context: Context) {
     }
 
     /** Bulk-cover fetch: fill cover/meta without bumping updatedAt (keeps list order). */
-    fun updateFetchedMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String) =
+    fun updateFetchedMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String, genres: List<String> = emptyList()) =
         update { s ->
             s.copy(entries = s.entries.map { e ->
                 if (e.id != id) e else e.copy(
                     coverUrl = e.coverUrl ?: coverUrl,
                     year = e.year ?: year,
                     total = if (e.total > 0) e.total else total,
-                    synopsis = if (e.synopsis.isBlank()) synopsis else e.synopsis
+                    synopsis = if (e.synopsis.isBlank()) synopsis else e.synopsis,
+                    genres = if (e.genres.isEmpty()) genres else e.genres
                 )
             })
         }
@@ -201,6 +202,7 @@ class EntryRepository(context: Context) {
             total = maxOf(winner.total, loser.total),
             rating = maxOf(winner.rating, loser.rating),
             favorite = winner.favorite || loser.favorite,
+            genres = (winner.genres + loser.genres).distinct(),
             finishedAt = winner.finishedAt ?: loser.finishedAt,
             rewatches = maxOf(winner.rewatches, loser.rewatches),
             note = listOf(winner.note, loser.note)
@@ -218,17 +220,32 @@ class EntryRepository(context: Context) {
     }
 
     /** Metadata refresh: overwrite year/total/synopsis from a lookup; cover only if missing. No updatedAt bump. */
-    fun refreshMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String) =
+    fun refreshMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String, genres: List<String> = emptyList()) =
         update { s ->
             s.copy(entries = s.entries.map { e ->
                 if (e.id != id) e else e.copy(
                     coverUrl = e.coverUrl ?: coverUrl,
                     year = year ?: e.year,
                     total = if (total > 0) total else e.total,
-                    synopsis = synopsis.ifBlank { e.synopsis }
+                    synopsis = synopsis.ifBlank { e.synopsis },
+                    genres = genres.ifEmpty { e.genres }
                 )
             })
         }
+
+    /** Marks an entry fully watched/read in one go (long-press menu). */
+    fun completeEntry(id: String) = update { s ->
+        val now = System.currentTimeMillis()
+        s.copy(entries = s.entries.map { e ->
+            if (e.id != id) e else e.copy(
+                progress = if (e.total > 0) e.total else e.progress,
+                status = Status.DONE,
+                finishedAt = e.finishedAt ?: now,
+                startedAt = e.startedAt ?: now,
+                updatedAt = now
+            )
+        })
+    }
 
     /** Adds imported entries, skipping same-type loose-title duplicates (existing or within the import). Returns (added, skipped). */
     fun addImportedMal(imported: List<EntryItem>): Pair<Int, Int> {

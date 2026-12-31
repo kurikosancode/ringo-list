@@ -106,6 +106,7 @@ fun HomeScreen(
     var typeFilter by remember { mutableStateOf<EntryType?>(null) } // null = All types
     var favOnly by remember { mutableStateOf(false) }
     var tagFilter by remember { mutableStateOf<String?>(null) }
+    var genreFilter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
 
     var selecting by remember { mutableStateOf(false) }
@@ -131,6 +132,11 @@ fun HomeScreen(
         val snapshot = listOf(entry)
         vm.setStatus(entry.id, Status.DROPPED)
         showUndo("Dropped “${entry.title}”") { vm.restoreEntries(snapshot) }
+    }
+    fun deleteWithUndo(entry: EntryItem) {
+        val snapshot = listOf(entry)
+        vm.delete(entry.id)
+        showUndo("Deleted “${entry.title}”") { vm.restoreEntries(snapshot) }
     }
 
     fun exitSelection() {
@@ -160,17 +166,24 @@ fun HomeScreen(
             .groupingBy { it }.eachCount().entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
     }
-    val noFilters = tab == null && typeFilter == null && !favOnly && tagFilter == null && query.isBlank()
+    val genreCounts = remember(state.entries) {
+        state.entries.flatMap { it.genres }
+            .groupingBy { it }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
+    }
+    val noFilters = tab == null && typeFilter == null && !favOnly && tagFilter == null && genreFilter == null && query.isBlank()
 
-    val filtered = remember(state.entries, tab, typeFilter, favOnly, tagFilter, query, state.sortMode) {
+    val filtered = remember(state.entries, tab, typeFilter, favOnly, tagFilter, genreFilter, query, state.sortMode) {
         val q = query.trim()
         val base = state.entries.filter { e ->
             (tab == null || e.status == tab) &&
                 (typeFilter == null || e.type == typeFilter) &&
                 (!favOnly || e.favorite) &&
                 (tagFilter == null || tagFilter in e.tags) &&
+                (genreFilter == null || genreFilter in e.genres) &&
                 (q.isEmpty() || e.title.contains(q, ignoreCase = true) || e.note.contains(q, ignoreCase = true) ||
-                    e.tags.any { it.contains(q, ignoreCase = true) })
+                    e.tags.any { it.contains(q, ignoreCase = true) } ||
+                    e.genres.any { it.contains(q, ignoreCase = true) })
         }
         when (state.sortMode) {
             // Recommended (▲) titles first, then most recently updated.
@@ -190,6 +203,10 @@ fun HomeScreen(
                     .thenByDescending { it.favorite }
                     .thenByDescending { it.updatedAt }
             )
+            SortMode.YEAR -> base.sortedWith(
+                compareByDescending<EntryItem> { it.year ?: 0 }
+                    .thenBy { it.title.lowercase() }
+            )
         }
     }
 
@@ -202,6 +219,18 @@ fun HomeScreen(
         if (!noFilters) emptyList()
         else state.entries.filter { it.createdAt != SEED_BASE_TS }
             .sortedByDescending { it.createdAt }.take(12)
+    }
+    val finishedEntries = remember(state.entries, noFilters) {
+        if (!noFilters) emptyList()
+        else state.entries.filter { it.finishedAt != null }
+            .sortedByDescending { it.finishedAt }.take(12)
+    }
+    val searchSuggestions = remember(state.entries, query) {
+        val q = query.trim()
+        if (q.length < 2) emptyList()
+        else state.entries.map { it.title }
+            .filter { it.contains(q, ignoreCase = true) }
+            .distinct().sorted().take(6)
     }
 
     val context = LocalContext.current
@@ -424,7 +453,7 @@ fun HomeScreen(
                 }
             }
 
-            if (tagCounts.isNotEmpty()) {
+            if (searchOpen && searchSuggestions.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -432,6 +461,31 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    searchSuggestions.forEach { title ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { query = title },
+                            label = { Text(title) }
+                        )
+                    }
+                }
+            }
+
+            if (genreCounts.isNotEmpty() || tagCounts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    genreCounts.take(20).forEach { (genre, count) ->
+                        FilterChip(
+                            selected = genreFilter == genre,
+                            onClick = { genreFilter = if (genreFilter == genre) null else genre },
+                            label = { Text("$genre ($count)") }
+                        )
+                    }
                     tagCounts.take(20).forEach { (tag, count) ->
                         FilterChip(
                             selected = tagFilter == tag,
@@ -448,7 +502,21 @@ fun HomeScreen(
                     entries = continueEntries,
                     selecting = selecting,
                     selectedIds = selectedIds,
-                    onTap = ::handleTap
+                    onTap = ::handleTap,
+                    subtext = { e -> if (e.total > e.progress) "${e.total - e.progress} left" else e.progressText() }
+                )
+            }
+            if (finishedEntries.size >= 2) {
+                Shelf(
+                    title = "Recently finished",
+                    entries = finishedEntries,
+                    selecting = selecting,
+                    selectedIds = selectedIds,
+                    onTap = ::handleTap,
+                    subtext = { e ->
+                        e.finishedAt?.let { "Finished ${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))}" }
+                            ?: e.progressText()
+                    }
                 )
             }
             if (recentEntries.isNotEmpty()) {
@@ -498,6 +566,8 @@ fun HomeScreen(
                             onToggleFavorite = { vm.setFavorite(entry.id, !entry.favorite) },
                             onSetStatus = { vm.setStatus(entry.id, it) },
                             onDrop = { dropWithUndo(entry) },
+                            onComplete = { vm.completeEntry(entry.id) },
+                            onDelete = { deleteWithUndo(entry) },
                             onEdit = { onOpen(entry) }
                         )
                     }
@@ -519,6 +589,8 @@ fun HomeScreen(
                             onToggleFavorite = { vm.setFavorite(entry.id, !entry.favorite) },
                             onSetStatus = { vm.setStatus(entry.id, it) },
                             onDrop = { dropWithUndo(entry) },
+                            onComplete = { vm.completeEntry(entry.id) },
+                            onDelete = { deleteWithUndo(entry) },
                             onEdit = { onOpen(entry) }
                         )
                     }
@@ -610,7 +682,8 @@ private fun Shelf(
     entries: List<EntryItem>,
     selecting: Boolean,
     selectedIds: Set<String>,
-    onTap: (EntryItem) -> Unit
+    onTap: (EntryItem) -> Unit,
+    subtext: (EntryItem) -> String = { it.progressText() }
 ) {
     Column(modifier = Modifier.padding(top = 6.dp)) {
         Text(
@@ -663,7 +736,7 @@ private fun Shelf(
                         )
                         Text(
                             if (selecting && entry.id in selectedIds) "Selected"
-                            else entry.progressText(),
+                            else subtext(entry),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -737,6 +810,8 @@ private fun EntryActionsMenu(
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
     onDrop: () -> Unit,
+    onComplete: () -> Unit,
+    onDelete: () -> Unit,
     onEdit: () -> Unit
 ) {
     val noun = if (entry.type.isReadType) "chapter" else "episode"
@@ -769,6 +844,12 @@ private fun EntryActionsMenu(
                 onClick = { act { onSetStatus(Status.DONE) } }
             )
         }
+        if (entry.total > 0 && !entry.isComplete) {
+            DropdownMenuItem(
+                text = { Text(if (entry.type.isReadType) "Mark all read" else "Mark all watched") },
+                onClick = { act(onComplete) }
+            )
+        }
         if (entry.status != Status.DROPPED) {
             DropdownMenuItem(
                 text = { Text("Drop") },
@@ -779,6 +860,10 @@ private fun EntryActionsMenu(
         DropdownMenuItem(
             text = { Text("Edit details") },
             onClick = { act(onEdit) }
+        )
+        DropdownMenuItem(
+            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+            onClick = { act(onDelete) }
         )
     }
 }
@@ -795,6 +880,8 @@ private fun EntryRow(
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
     onDrop: () -> Unit,
+    onComplete: () -> Unit,
+    onDelete: () -> Unit,
     onEdit: () -> Unit
 ) {
     val showIncrement = !entry.isComplete && entry.status != Status.DROPPED && entry.status != Status.DONE
@@ -933,6 +1020,8 @@ private fun EntryRow(
             onToggleFavorite = onToggleFavorite,
             onSetStatus = onSetStatus,
             onDrop = onDrop,
+            onComplete = onComplete,
+            onDelete = onDelete,
             onEdit = onEdit
         )
     }
@@ -950,6 +1039,8 @@ private fun GridCard(
     onToggleFavorite: () -> Unit,
     onSetStatus: (Status) -> Unit,
     onDrop: () -> Unit,
+    onComplete: () -> Unit,
+    onDelete: () -> Unit,
     onEdit: () -> Unit
 ) {
     val showIncrement = !entry.isComplete && entry.status != Status.DROPPED && entry.status != Status.DONE
@@ -1043,6 +1134,8 @@ private fun GridCard(
             onToggleFavorite = onToggleFavorite,
             onSetStatus = onSetStatus,
             onDrop = onDrop,
+            onComplete = onComplete,
+            onDelete = onDelete,
             onEdit = onEdit
         )
     }

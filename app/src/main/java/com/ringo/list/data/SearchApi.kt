@@ -22,6 +22,18 @@ enum class SearchSource(val label: String) {
     SHOWS("TV / Movies")
 }
 
+// TMDB movie+TV genre ids merged (stable public ids).
+private val TMDB_GENRES = mapOf(
+    28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy",
+    80 to "Crime", 99 to "Documentary", 18 to "Drama", 10751 to "Family",
+    14 to "Fantasy", 36 to "History", 27 to "Horror", 10402 to "Music",
+    9648 to "Mystery", 10749 to "Romance", 878 to "Science Fiction",
+    10770 to "TV Movie", 53 to "Thriller", 10752 to "War", 37 to "Western",
+    10759 to "Action & Adventure", 10762 to "Kids", 10763 to "News",
+    10764 to "Reality", 10765 to "Sci-Fi & Fantasy", 10766 to "Soap",
+    10767 to "Talk", 10768 to "War & Politics"
+)
+
 data class SearchResult(
     val title: String,
     val type: EntryType,
@@ -29,6 +41,7 @@ data class SearchResult(
     val coverUrl: String? = null,
     val synopsis: String = "",
     val total: Int = 0,
+    val genres: List<String> = emptyList(),
     val source: String = "",
     val externalId: String = ""
 ) {
@@ -40,6 +53,7 @@ data class SearchResult(
         coverUrl = coverUrl,
         synopsis = synopsis,
         total = total,
+        genres = genres,
         source = source,
         externalId = externalId
     )
@@ -126,6 +140,7 @@ object SearchApi {
                 coverUrl = cover,
                 synopsis = item.str("synopsis").orEmpty(),
                 total = item.int("episodes") ?: 0,
+                genres = item.arr("genres")?.mapNotNull { it.jsonObject.str("name") }.orEmpty(),
                 source = "jikan",
                 externalId = item.int("mal_id")?.toString().orEmpty()
             )
@@ -161,6 +176,12 @@ object SearchApi {
                 "ja" -> EntryType.MANGA
                 else -> EntryType.COMIC
             }
+            val genreNames = attrs.arr("tags").orEmpty().mapNotNull { tagEl ->
+                val tagAttrs = tagEl.jsonObject.obj("attributes")
+                if (tagAttrs?.str("group") == "genre") {
+                    localeText(tagAttrs["name"], "en").takeIf { it.isNotBlank() }
+                } else null
+            }
             SearchResult(
                 title = title,
                 type = type,
@@ -168,6 +189,7 @@ object SearchApi {
                 coverUrl = cover,
                 synopsis = localeText(attrs["description"], "en"),
                 total = 0,
+                genres = genreNames,
                 source = "mangadex",
                 externalId = mangaId
             )
@@ -196,6 +218,9 @@ object SearchApi {
                 coverUrl = poster?.let { "https://image.tmdb.org/t/p/w342$it" },
                 synopsis = item.str("overview").orEmpty(),
                 total = if (isMovie) 1 else 0,
+                genres = item.arr("genre_ids").orEmpty().mapNotNull { gidEl ->
+                    (gidEl as? JsonPrimitive)?.intOrNull?.let { TMDB_GENRES[it] }
+                },
                 source = "tmdb",
                 externalId = item.int("id")?.toString().orEmpty()
             )

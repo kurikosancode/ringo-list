@@ -55,7 +55,8 @@ fun AppRoot(vm: MainViewModel) {
         is Screen.Settings -> SettingsScreen(
             vm = vm,
             state = state,
-            onBack = { screen = Screen.Home }
+            onBack = { screen = Screen.Home },
+            onOpenEntry = { entry -> screen = Screen.Edit(entry.id) }
         )
     }
 }

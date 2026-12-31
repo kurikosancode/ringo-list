@@ -32,7 +32,8 @@ enum class SortMode(val label: String) {
     RATING("Highest rated"),
     PROGRESS("Most progress"),
     FINISHED("Recently finished"),
-    LEAST_REMAINING("Least remaining")
+    LEAST_REMAINING("Least remaining"),
+    YEAR("Newest year")
 }
 
 @Serializable
@@ -55,6 +56,7 @@ data class EntryItem(
     val startedAt: Long? = null,
     val rewatches: Int = 0,
     val tags: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
     val note: String = "",
     val source: String = "",
     val externalId: String = "",

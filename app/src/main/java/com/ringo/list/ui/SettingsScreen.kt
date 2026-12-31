@@ -47,6 +47,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ringo.list.data.AppState
+import com.ringo.list.data.EntryItem
 import com.ringo.list.data.EntryType
 import com.ringo.list.data.PasteImport
 import com.ringo.list.data.Status
@@ -64,7 +65,8 @@ import java.util.Locale
 fun SettingsScreen(
     vm: MainViewModel,
     state: AppState,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenEntry: (EntryItem) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -272,12 +274,34 @@ fun SettingsScreen(
                 if (unmatched.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "No match found for ${unmatched.size}: " +
-                            unmatched.take(12).joinToString(", ") +
-                            if (unmatched.size > 12) " …" else "",
-                        style = MaterialTheme.typography.bodySmall,
+                        "No match found for ${unmatched.size} — tap a title to fix it:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(4.dp))
+                    unmatched.take(12).forEach { lostTitle ->
+                        TextButton(
+                            onClick = {
+                                state.entries.firstOrNull { it.title == lostTitle }?.let(onOpenEntry)
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                lostTitle,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    if (unmatched.size > 12) {
+                        Text(
+                            "…and ${unmatched.size - 12} more",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
