@@ -42,6 +42,7 @@ data class SearchResult(
     val synopsis: String = "",
     val total: Int = 0,
     val genres: List<String> = emptyList(),
+    val altTitle: String = "",
     val source: String = "",
     val externalId: String = ""
 ) {
@@ -57,6 +58,42 @@ data class SearchResult(
         source = source,
         externalId = externalId
     )
+}
+
+/** Token-similarity matcher used by bulk cover fetch: paraphrased/shortened titles still match. */
+object TitleMatch {
+    private val stopwords = setOf("the", "and", "of", "has", "with", "from", "that", "this")
+
+    fun tokens(title: String): Set<String> =
+        title.lowercase().split(Regex("[^a-z0-9]+"))
+            .filter { it.length > 2 && it !in stopwords }
+            .toSet()
+
+    fun normalized(title: String): String = title.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Dice coefficient over token sets (1f = identical token sets). */
+    fun score(entryTitle: String, candidate: SearchResult): Float {
+        if (normalized(entryTitle).isNotEmpty() &&
+            (normalized(entryTitle) == normalized(candidate.title) ||
+                (candidate.altTitle.isNotBlank() && normalized(entryTitle) == normalized(candidate.altTitle)))
+        ) return 1f
+        val entryTokens = tokens(entryTitle)
+        if (entryTokens.isEmpty()) return 0f
+        fun dice(other: String): Float {
+            val otherTokens = tokens(other)
+            if (otherTokens.isEmpty()) return 0f
+            // Single-token titles are too easy to false-match ("Horizon" vs "Log Horizon"):
+            // for those, only the exact normalized equality above counts.
+            if (entryTokens.size == 1 || otherTokens.size == 1) return 0f
+            val shared = entryTokens.intersect(otherTokens).size
+            return 2f * shared / (entryTokens.size + otherTokens.size)
+        }
+        return maxOf(dice(candidate.title), if (candidate.altTitle.isNotBlank()) dice(candidate.altTitle) else 0f)
+    }
+
+    /** Best-scoring candidate at or above [threshold], or null. */
+    fun best(results: List<SearchResult>, entryTitle: String, threshold: Float = 0.55f): SearchResult? =
+        results.maxByOrNull { score(entryTitle, it) }?.takeIf { score(entryTitle, it) >= threshold }
 }
 
 object SearchApi {
@@ -123,13 +160,74 @@ object SearchApi {
         }
     }
 
+    private suspend fun postJson(url: String, body: String): JsonElement = runBlockingIO {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "RingoList/1.0 (Android)")
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.readBytes()?.toString(StandardCharsets.UTF_8).orEmpty()
+            if (code !in 200..299) throw IOException("HTTP $code${if (text.isNotBlank()) ": ${text.take(160)}" else ""}")
+            json.parseToJsonElement(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * AniList search — used as a fallback when Jikan is unreachable or finds no
+     * good match. Free, no key. Returns the same SearchResult shape.
+     */
+    suspend fun searchAniList(q: String): List<SearchResult> {
+        val escapedSearch = "\"" + q.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val gql = "query (\$search: String) { Page(perPage: 10) { media(search: \$search, type: ANIME, sort: SEARCH_MATCH) { id title { english romaji } coverImage { large } episodes seasonYear format genres description } } }"
+        val body = "{\"query\": \"$gql\", \"variables\": {\"search\": $escapedSearch}}"
+        val root = postJson("https://graphql.anilist.co", body)
+        val media = root.jsonObject.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
+        return media.mapNotNull { el ->
+            val node = el.jsonObject
+            val titleObj = node.obj("title")
+            val english = titleObj?.str("english")
+            val romaji = titleObj?.str("romaji")
+            val title = english ?: romaji ?: return@mapNotNull null
+            val description = node.str("description").orEmpty()
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+                .replace(Regex("\\s+"), " ").trim()
+            SearchResult(
+                title = title,
+                type = if (node.str("format") == "MOVIE") EntryType.MOVIE else EntryType.ANIME,
+                year = node.int("seasonYear"),
+                coverUrl = node.obj("coverImage")?.str("large"),
+                synopsis = description,
+                total = node.int("episodes") ?: 0,
+                genres = node.arr("genres").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                altTitle = if (english != null && romaji != null && romaji != english) romaji else "",
+                source = "anilist",
+                externalId = node.int("id")?.toString().orEmpty()
+            )
+        }
+    }
+
     // Jikan (MyAnimeList) — no key required.
     private suspend fun searchJikan(q: String): List<SearchResult> {
         val root = get("https://api.jikan.moe/v4/anime?q=${enc(q)}&limit=20&page=1")
         val data = root.jsonObject.arr("data") ?: return emptyList()
         return data.mapNotNull { el ->
             val item = el.jsonObject
-            val title = item.str("title_english") ?: item.str("title") ?: return@mapNotNull null
+            val english = item.str("title_english")
+            val romaji = item.str("title")
+            val title = english ?: romaji ?: return@mapNotNull null
+            val altTitle = if (english != null && romaji != null && romaji != english) romaji else ""
             val images = item.obj("images")?.obj("jpg")
             val cover = images?.str("large_image_url") ?: images?.str("image_url")
             val typeName = item.str("type")?.uppercase().orEmpty()
@@ -141,6 +239,7 @@ object SearchApi {
                 synopsis = item.str("synopsis").orEmpty(),
                 total = item.int("episodes") ?: 0,
                 genres = item.arr("genres")?.mapNotNull { it.jsonObject.str("name") }.orEmpty(),
+                altTitle = altTitle,
                 source = "jikan",
                 externalId = item.int("mal_id")?.toString().orEmpty()
             )
@@ -176,6 +275,9 @@ object SearchApi {
                 "ja" -> EntryType.MANGA
                 else -> EntryType.COMIC
             }
+            val altTitle = (attrs["title"] as? JsonObject)?.values
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                ?.firstOrNull { it != title && it.isNotBlank() }.orEmpty()
             val genreNames = attrs.arr("tags").orEmpty().mapNotNull { tagEl ->
                 val tagAttrs = tagEl.jsonObject.obj("attributes")
                 if (tagAttrs?.str("group") == "genre") {
@@ -190,6 +292,7 @@ object SearchApi {
                 synopsis = localeText(attrs["description"], "en"),
                 total = 0,
                 genres = genreNames,
+                altTitle = altTitle,
                 source = "mangadex",
                 externalId = mangaId
             )
@@ -221,6 +324,8 @@ object SearchApi {
                 genres = item.arr("genre_ids").orEmpty().mapNotNull { gidEl ->
                     (gidEl as? JsonPrimitive)?.intOrNull?.let { TMDB_GENRES[it] }
                 },
+                altTitle = (item.str("original_name") ?: item.str("original_title"))
+                    ?.takeIf { it != title && it.isNotBlank() }.orEmpty(),
                 source = "tmdb",
                 externalId = item.int("id")?.toString().orEmpty()
             )

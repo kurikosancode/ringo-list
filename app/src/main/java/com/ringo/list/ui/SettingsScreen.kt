@@ -84,6 +84,7 @@ fun SettingsScreen(
     val missingCovers = state.entries.count { it.coverUrl.isNullOrBlank() }
 
     val unmatched by vm.fetchUnmatched.collectAsStateWithLifecycle()
+    val fetchError by vm.fetchError.collectAsStateWithLifecycle()
     var showRefreshConfirm by remember { mutableStateOf(false) }
 
     var showDupes by remember { mutableStateOf(false) }
@@ -234,7 +235,7 @@ fun SettingsScreen(
             SectionCard("Covers") {
                 Text(
                     if (missingCovers > 0)
-                        "$missingCovers titles have no cover yet. Fetching looks each one up on Jikan / MangaDex / TMDB and also fills missing year, episode/chapter total and synopsis. It runs one at a time to respect rate limits, so a large list can take a few minutes — you can leave this screen and it keeps going."
+                        "$missingCovers titles have no cover yet. Fetching looks each one up on Jikan/AniList / MangaDex / TMDB and also fills missing year, episode/chapter total, genres and synopsis. It runs one at a time to respect rate limits, so a large list can take a few minutes — you can leave this screen and it keeps going."
                     else
                         "Every title already has a cover.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -263,6 +264,14 @@ fun SettingsScreen(
                         else "Done: matched $fetchMatched of $fetchTotal",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                fetchError?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Lookup problem: $err",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
                 Spacer(Modifier.height(8.dp))

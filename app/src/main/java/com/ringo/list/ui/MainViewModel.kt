@@ -12,6 +12,7 @@ import com.ringo.list.data.SearchApi
 import com.ringo.list.data.SearchResult
 import com.ringo.list.data.SearchSource
 import com.ringo.list.data.SortMode
+import com.ringo.list.data.TitleMatch
 import com.ringo.list.data.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,6 +29,10 @@ class MainViewModel : ViewModel() {
     private val _fetchUnmatched = MutableStateFlow<List<String>>(emptyList())
     /** Titles from the last bulk fetch that found no good match. */
     val fetchUnmatched: StateFlow<List<String>> = _fetchUnmatched
+
+    private val _fetchError = MutableStateFlow<String?>(null)
+    /** First lookup failure from the last bulk fetch (e.g. source unreachable), if any. */
+    val fetchError: StateFlow<String?> = _fetchError
 
     fun upsert(entry: EntryItem) = RepoHolder.repo.upsert(entry)
     fun add(entry: EntryItem) = RepoHolder.repo.add(entry)
@@ -73,6 +78,7 @@ class MainViewModel : ViewModel() {
             snapshot.entries
         }
         _fetchUnmatched.value = emptyList()
+        _fetchError.value = null
         if (targets.isEmpty()) {
             onProgress(0, 0, 0)
             return
@@ -80,14 +86,47 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             var matched = 0
             val unmatched = mutableListOf<String>()
+            // If Jikan fails 3x in a row (e.g. unreachable from this network),
+            // stop retrying it and go straight to AniList for the rest of the run.
+            var jikanBroken = false
+            var consecutiveJikanFailures = 0
             targets.forEachIndexed { index, entry ->
                 val source = sourceFor(entry.type)
                 val needsKey = source == SearchSource.SHOWS && snapshot.tmdbKey.isBlank()
                 if (!needsKey) {
-                    val result = runCatching {
-                        SearchApi.search(source, entry.title, snapshot.tmdbKey)
-                            .firstOrNull { titlesMatch(it.title, entry.title) }
-                    }.getOrNull()
+                    var primaryOk = true
+                    val primaryResults = if (source == SearchSource.ANIME && jikanBroken) {
+                        emptyList()
+                    } else {
+                        try {
+                            SearchApi.search(source, entry.title, snapshot.tmdbKey)
+                        } catch (e: Exception) {
+                            primaryOk = false
+                            if (_fetchError.value == null) {
+                                _fetchError.value = "${source.label}: ${e.message ?: "request failed"}"
+                            }
+                            emptyList()
+                        }
+                    }
+                    if (source == SearchSource.ANIME && !jikanBroken) {
+                        if (primaryOk) {
+                            consecutiveJikanFailures = 0
+                        } else if (++consecutiveJikanFailures >= 3) {
+                            jikanBroken = true
+                        }
+                    }
+                    var result = TitleMatch.best(primaryResults, entry.title)
+                    if (result == null && source == SearchSource.ANIME) {
+                        val aniResults = try {
+                            SearchApi.searchAniList(entry.title)
+                        } catch (e: Exception) {
+                            if (_fetchError.value == null) {
+                                _fetchError.value = "AniList: ${e.message ?: "request failed"}"
+                            }
+                            emptyList()
+                        }
+                        result = TitleMatch.best(aniResults, entry.title)
+                    }
                     if (result != null) {
                         if (mode == FetchMode.MISSING_COVERS) {
                             RepoHolder.repo.updateFetchedMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
@@ -116,13 +155,23 @@ class MainViewModel : ViewModel() {
         val tmdbKey = state.value.tmdbKey
         val source = sourceFor(entry.type)
         viewModelScope.launch(Dispatchers.IO) {
-            val (candidates, error) = when {
-                source == SearchSource.SHOWS && tmdbKey.isBlank() ->
-                    emptyList<SearchResult>() to "Add a TMDB key in Settings to look this up"
-                else -> runCatching {
-                    SearchApi.search(source, entry.title, tmdbKey).take(3) to null
-                }.getOrElse { e ->
-                    emptyList<SearchResult>() to (e.message ?: "Search failed. Check your connection.")
+            var candidates: List<SearchResult> = emptyList()
+            var error: String? = null
+            if (source == SearchSource.SHOWS && tmdbKey.isBlank()) {
+                error = "Add a TMDB key in Settings to look this up"
+            } else {
+                try {
+                    candidates = SearchApi.search(source, entry.title, tmdbKey).take(3)
+                } catch (e: Exception) {
+                    error = e.message ?: "Search failed. Check your connection."
+                }
+                if (candidates.isEmpty() && source == SearchSource.ANIME) {
+                    val ani = runCatching { SearchApi.searchAniList(entry.title).take(3) }
+                        .getOrDefault(emptyList())
+                    if (ani.isNotEmpty()) {
+                        candidates = ani
+                        error = null
+                    }
                 }
             }
             withContext(Dispatchers.Main) { onResult(candidates, error) }
@@ -152,13 +201,4 @@ class MainViewModel : ViewModel() {
     }
 }
 
-private fun normalizeLoose(title: String): String =
-    title.lowercase().filter { it.isLetterOrDigit() }
 
-/** Conservative match for bulk/single lookups: equal, or one title contains the other. */
-private fun titlesMatch(resultTitle: String, entryTitle: String): Boolean {
-    val a = normalizeLoose(resultTitle)
-    val b = normalizeLoose(entryTitle)
-    if (a.isEmpty() || b.isEmpty()) return false
-    return a == b || (a.length >= 6 && b.contains(a)) || (b.length >= 6 && a.contains(b))
-}
