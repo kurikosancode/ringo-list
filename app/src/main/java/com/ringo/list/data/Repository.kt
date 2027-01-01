@@ -148,7 +148,9 @@ class EntryRepository(context: Context) {
         s.copy(entries = s.entries.map {
             if (it.id == id) it.copy(
                 status = status,
-                finishedAt = if (status == Status.DONE && it.finishedAt == null) now else it.finishedAt,
+                // Done means finished: complete the progress when the total is known.
+                progress = if (status == Status.DONE && it.total > 0) it.total else it.progress,
+                finishedAt = if (status == Status.DONE) it.finishedAt ?: now else null,
                 startedAt = if (status == Status.WATCHING && it.startedAt == null) now else it.startedAt,
                 updatedAt = now
             ) else it
@@ -159,13 +161,17 @@ class EntryRepository(context: Context) {
     fun updateFetchedMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String, genres: List<String> = emptyList()) =
         update { s ->
             s.copy(entries = s.entries.map { e ->
-                if (e.id != id) e else e.copy(
-                    coverUrl = e.coverUrl ?: coverUrl,
-                    year = e.year ?: year,
-                    total = if (e.total > 0) e.total else total,
-                    synopsis = if (e.synopsis.isBlank()) synopsis else e.synopsis,
-                    genres = if (e.genres.isEmpty()) genres else e.genres
-                )
+                if (e.id != id) e else {
+                    val effectiveTotal = if (e.total > 0) e.total else total
+                    e.copy(
+                        coverUrl = e.coverUrl ?: coverUrl,
+                        year = e.year ?: year,
+                        total = effectiveTotal,
+                        progress = completedProgress(e, effectiveTotal),
+                        synopsis = if (e.synopsis.isBlank()) synopsis else e.synopsis,
+                        genres = if (e.genres.isEmpty()) genres else e.genres
+                    )
+                }
             })
         }
 
@@ -223,13 +229,17 @@ class EntryRepository(context: Context) {
     fun refreshMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String, genres: List<String> = emptyList()) =
         update { s ->
             s.copy(entries = s.entries.map { e ->
-                if (e.id != id) e else e.copy(
-                    coverUrl = e.coverUrl ?: coverUrl,
-                    year = year ?: e.year,
-                    total = if (total > 0) total else e.total,
-                    synopsis = synopsis.ifBlank { e.synopsis },
-                    genres = genres.ifEmpty { e.genres }
-                )
+                if (e.id != id) e else {
+                    val effectiveTotal = if (total > 0) total else e.total
+                    e.copy(
+                        coverUrl = e.coverUrl ?: coverUrl,
+                        year = year ?: e.year,
+                        total = effectiveTotal,
+                        progress = completedProgress(e, effectiveTotal),
+                        synopsis = synopsis.ifBlank { e.synopsis },
+                        genres = genres.ifEmpty { e.genres }
+                    )
+                }
             })
         }
 
@@ -247,11 +257,26 @@ class EntryRepository(context: Context) {
         })
     }
 
+    /**
+     * Progress invariant when a total becomes known/applied: Done entries are
+     * complete (progress = total); others clamp progress to the total.
+     */
+    private fun completedProgress(e: EntryItem, effectiveTotal: Int): Int = when {
+        effectiveTotal <= 0 -> e.progress
+        e.status == Status.DONE -> effectiveTotal
+        else -> minOf(e.progress, effectiveTotal)
+    }
+
     /** Adds imported entries, skipping same-type loose-title duplicates (existing or within the import). Returns (added, skipped). */
     fun addImportedMal(imported: List<EntryItem>): Pair<Int, Int> {
+        val completed = imported.map { e ->
+            if (e.total > 0 && (e.status == Status.DONE || e.progress > e.total)) {
+                e.copy(progress = completedProgress(e, e.total))
+            } else e
+        }
         val existingKeys = _state.value.entries.map { it.type to normalizeTitle(it.title) }.toSet()
         val seen = mutableSetOf<Pair<EntryType, String>>()
-        val fresh = imported.filter { e ->
+        val fresh = completed.filter { e ->
             val k = e.type to normalizeTitle(e.title)
             k !in existingKeys && seen.add(k)
         }

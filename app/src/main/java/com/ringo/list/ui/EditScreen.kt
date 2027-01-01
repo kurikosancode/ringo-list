@@ -48,6 +48,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -114,7 +116,6 @@ fun EditScreen(
     var showDupConfirm by remember { mutableStateOf(false) }
     var dupTitle by remember { mutableStateOf("") }
     var refreshCandidates by remember { mutableStateOf<List<SearchResult>?>(null) }
-    val currentState by androidx.compose.runtime.rememberUpdatedState(state)
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     var titleError by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -206,6 +207,8 @@ fun EditScreen(
         val justFinished = finalStatus == Status.DONE && (existing == null || existing.status != Status.DONE)
         val justStarted = finalStatus == Status.WATCHING &&
             (existing == null || existing.status != Status.WATCHING || rewatches > existing.rewatches)
+        // Done means finished: complete the progress when the total is known.
+        if (finalStatus == Status.DONE && total > 0) progress = total
         val entry = (existing ?: EntryItem()).copy(
             title = title.trim(),
             type = type,
@@ -216,7 +219,9 @@ fun EditScreen(
             total = total.coerceAtLeast(0),
             rating = rating,
             favorite = favorite,
-            finishedAt = parsedFinished ?: if (justFinished) System.currentTimeMillis() else existing?.finishedAt,
+            finishedAt = if (finalStatus == Status.DONE) {
+                parsedFinished ?: if (justFinished) System.currentTimeMillis() else existing?.finishedAt
+            } else null,
             startedAt = parsedStarted ?: if (justStarted) System.currentTimeMillis() else existing?.startedAt,
             rewatches = rewatches,
             tags = tagsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
@@ -360,17 +365,76 @@ fun EditScreen(
                 Spacer(Modifier.height(18.dp))
                 Text("Add manually", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
-            } else if (!existing!!.synopsis.isBlank()) {
-                Text("Synopsis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    existing.synopsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(16.dp))
+            } else {
+                // Netflix-style hero: cover backdrop with title overlay (when a cover exists).
+                val heroUrl = coverUrl.ifBlank { existing!!.coverUrl.orEmpty() }
+                if (heroUrl.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    ) {
+                        CoverImage(
+                            url = heroUrl.trim(),
+                            title = title.ifBlank { "Cover" },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(16.dp)
+                        ) {
+                            if (favorite) {
+                                Text(
+                                    "▲ Recommended",
+                                    color = Color(0xFFF2A93B),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                title.ifBlank { existing!!.title },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                buildString {
+                                    append(type.label)
+                                    yearText.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                                    append(" • ${status.label}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+                if (existing!!.synopsis.isNotBlank()) {
+                    Text("Synopsis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        existing.synopsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
             }
 
             if (existing != null) {
@@ -683,12 +747,16 @@ fun EditScreen(
                                         .background(MaterialTheme.colorScheme.surface)
                                         .clickable {
                                             vm.applyMeta(target, result)
-                                            val refreshed = currentState.entries.firstOrNull { it.id == target.id }
-                                            if (refreshed != null) {
-                                                yearText = refreshed.year?.toString() ?: yearText
-                                                if (refreshed.total > 0) totalText = refreshed.total.toString()
-                                                if (!refreshed.coverUrl.isNullOrBlank()) coverUrl = refreshed.coverUrl
+                                            // Sync from the result directly: the state flow may not
+                                            // have recomposed yet, so reading it back can be stale.
+                                            result.year?.let { yearText = it.toString() }
+                                            if (result.total > 0) {
+                                                totalText = result.total.toString()
+                                                if (target.status == Status.DONE) {
+                                                    progressText = result.total.toString()
+                                                }
                                             }
+                                            if (!result.coverUrl.isNullOrBlank()) coverUrl = result.coverUrl
                                             Toast.makeText(context, "Updated from online match", Toast.LENGTH_SHORT).show()
                                             refreshCandidates = null
                                         }
