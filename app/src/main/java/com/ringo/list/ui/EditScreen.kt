@@ -291,14 +291,16 @@ fun EditScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(260.dp)
+                            .height(280.dp)
                     ) {
                         CoverImage(
                             url = heroUrl.trim(),
                             title = title.ifBlank { "Cover" },
                             modifier = Modifier.fillMaxSize(),
-                            alignment = Alignment.TopCenter
+                            alignment = Alignment.Center
                         )
+                        // Fade the image into the page background (Netflix-style),
+                        // with a dark band behind the title for legibility.
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -306,8 +308,10 @@ fun EditScreen(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
                                             0f to Color.Transparent,
-                                            0.55f to Color.Black.copy(alpha = 0.38f),
-                                            1f to Color.Black.copy(alpha = 0.85f)
+                                            0.45f to Color.Transparent,
+                                            0.72f to Color.Black.copy(alpha = 0.55f),
+                                            0.92f to Color.Black.copy(alpha = 0.85f),
+                                            1f to MaterialTheme.colorScheme.background
                                         )
                                     )
                                 )
@@ -315,7 +319,7 @@ fun EditScreen(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
+                                .padding(start = 20.dp, end = 20.dp, bottom = 34.dp)
                         ) {
                             if (favorite) {
                                 Text(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -150,6 +151,50 @@ fun SettingsScreen(
         } catch (e: Exception) {
             Toast.makeText(context, "MAL import failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    var showStats by remember { mutableStateOf(false) }
+    val stats = remember(state.entries) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        fun finishedDate(e: com.ringo.list.data.EntryItem) =
+            e.finishedAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        val finishedDates = state.entries.mapNotNull { finishedDate(it) }
+        val minutes = state.entries.filter { it.status == Status.DONE }.sumOf { e ->
+            val units = if (e.total > 0) e.total else e.progress
+            units * if (e.type.isReadType) 12 else 24
+        }
+        val doneEntries = state.entries.filter { it.status == Status.DONE }
+        val unitsOf = { e: com.ringo.list.data.EntryItem -> if (e.total > 0) e.total else e.progress }
+        val ratedEntries = state.entries.filter { it.rating > 0 }
+        StatsData(
+            finishedThisMonth = finishedDates.count { YearMonth.from(it) == YearMonth.from(today) },
+            finishedThisYear = finishedDates.count { it.year == today.year },
+            approxHours = minutes / 60,
+            approxMins = minutes % 60,
+            finishedByType = EntryType.values().mapNotNull { t ->
+                val c = doneEntries.count { it.type == t }
+                if (c > 0) t to c else null
+            },
+            episodesWatched = doneEntries.filter { !it.type.isReadType }.sumOf(unitsOf),
+            chaptersRead = doneEntries.filter { it.type.isReadType }.sumOf(unitsOf),
+            episodesLeft = state.entries.filter { it.status == Status.WATCHING }
+                .sumOf { e -> if (e.total > 0) maxOf(0, e.total - e.progress) else 0 },
+            favoriteFinishedCount = doneEntries.count { it.favorite },
+            favoriteFinishedPct = if (doneEntries.isEmpty()) 0
+                else (doneEntries.count { it.favorite } * 100.0 / doneEntries.size).roundToInt(),
+            topGenres = doneEntries.flatMap { it.genres }
+                .groupingBy { it }.eachCount().entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .take(5).map { it.key to it.value },
+            avgRating = if (ratedEntries.isEmpty()) 0.0 else ratedEntries.sumOf { it.rating }.toDouble() / ratedEntries.size,
+            ratedCount = ratedEntries.size,
+            topRated = state.entries.filter { it.rating >= 3 }
+                .sortedWith(compareByDescending<com.ringo.list.data.EntryItem> { it.rating }.thenByDescending { it.favorite })
+                .take(5),
+            mostRewatched = state.entries.filter { it.rewatches > 0 }
+                .sortedByDescending { it.rewatches }.take(5)
+        )
     }
 
     Scaffold(
@@ -394,139 +439,17 @@ fun SettingsScreen(
             }
 
             SectionCard("Stats") {
-                val stats = remember(state.entries) {
-                    val zone = ZoneId.systemDefault()
-                    val today = LocalDate.now(zone)
-                    fun finishedDate(e: com.ringo.list.data.EntryItem) =
-                        e.finishedAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                    val finishedDates = state.entries.mapNotNull { finishedDate(it) }
-                    val minutes = state.entries.filter { it.status == Status.DONE }.sumOf { e ->
-                        val units = if (e.total > 0) e.total else e.progress
-                        units * if (e.type.isReadType) 12 else 24
-                    }
-                    val doneEntries = state.entries.filter { it.status == Status.DONE }
-                    val unitsOf = { e: com.ringo.list.data.EntryItem -> if (e.total > 0) e.total else e.progress }
-                    val ratedEntries = state.entries.filter { it.rating > 0 }
-                    StatsData(
-                        finishedThisMonth = finishedDates.count { YearMonth.from(it) == YearMonth.from(today) },
-                        finishedThisYear = finishedDates.count { it.year == today.year },
-                        approxHours = minutes / 60,
-                        approxMins = minutes % 60,
-                        finishedByType = EntryType.values().mapNotNull { t ->
-                            val c = doneEntries.count { it.type == t }
-                            if (c > 0) t to c else null
-                        },
-                        episodesWatched = doneEntries.filter { !it.type.isReadType }.sumOf(unitsOf),
-                        chaptersRead = doneEntries.filter { it.type.isReadType }.sumOf(unitsOf),
-                        episodesLeft = state.entries.filter { it.status == Status.WATCHING }
-                            .sumOf { e -> if (e.total > 0) maxOf(0, e.total - e.progress) else 0 },
-                        favoriteFinishedPct = if (doneEntries.isEmpty()) 0
-                            else (doneEntries.count { it.favorite } * 100.0 / doneEntries.size).roundToInt(),
-                        topGenres = doneEntries.flatMap { it.genres }
-                            .groupingBy { it }.eachCount().entries
-                            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-                            .take(5).map { it.key to it.value },
-                        avgRating = if (ratedEntries.isEmpty()) 0.0 else ratedEntries.sumOf { it.rating }.toDouble() / ratedEntries.size,
-                        ratedCount = ratedEntries.size,
-                        topRated = state.entries.filter { it.rating >= 3 }
-                            .sortedWith(compareByDescending<com.ringo.list.data.EntryItem> { it.rating }.thenByDescending { it.favorite })
-                            .take(5),
-                        mostRewatched = state.entries.filter { it.rewatches > 0 }
-                            .sortedByDescending { it.rewatches }.take(5)
-                    )
-                }
+                val doneCount = state.entries.count { it.status == Status.DONE }
                 Text(
-                    buildString {
-                        val doneTotal = state.entries.count { it.status == Status.DONE }
-                        val watchingTotal = state.entries.count { it.status == Status.WATCHING }
-                        fun pct(part: Int) = if (doneTotal == 0) 0 else (part * 100.0 / doneTotal).roundToInt()
-                        fun fmt(n: Int) = String.format("%,d", n)
-                        append("${state.entries.size} total — ")
-                        append(Status.values().joinToString(" · ") { st -> "${st.label} ${state.entries.count { it.status == st }}" })
-                        append("\n▲ Recommended: ${state.entries.count { it.favorite }} (${stats.favoriteFinishedPct}% of finished)")
-                        append("\nBy type: ")
-                        append(EntryType.values().mapNotNull { t ->
-                            val c = state.entries.count { it.type == t }
-                            if (c > 0) "${t.label} $c" else null
-                        }.joinToString(" · "))
-                        if (stats.finishedByType.isNotEmpty()) {
-                            append("\nFinished by type: ")
-                            append(stats.finishedByType.joinToString(" · ") { (t, c) -> "${t.label} $c (${pct(c)}%)" })
-                        }
-                        append("\nEpisodes watched: ${fmt(stats.episodesWatched)} · Chapters read: ${fmt(stats.chaptersRead)}")
-                        val totalMins = stats.approxHours * 60 + stats.approxMins
-                        val days = totalMins / 1440
-                        val hours = (totalMins % 1440) / 60
-                        val mins = totalMins % 60
-                        append(
-                            "\nWatch/read time: ≈ " +
-                                if (days > 0) "${days}d ${hours}h" else "${hours}h ${mins}m" +
-                                " (${fmt(totalMins / 60)}h total, est. 24 min/ep, 12 min/ch)"
-                        )
-                        if (watchingTotal > 0) {
-                            append("\nIn progress: $watchingTotal title(s) · ${fmt(stats.episodesLeft)} episodes left")
-                        }
-                        if (stats.ratedCount > 0) {
-                            append("\nAverage rating: ${String.format("%.1f", stats.avgRating)} ★ (${stats.ratedCount} rated)")
-                        }
-                        append("\nFinished this month: ${stats.finishedThisMonth} · this year: ${stats.finishedThisYear}")
-                    },
+                    "$doneCount finished · ${String.format("%,d", stats.episodesWatched)} episodes watched · ≈ ${stats.approxHours}h watched",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (stats.topGenres.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("Top genres (finished)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    val doneTotal = state.entries.count { it.status == Status.DONE }
-                    val maxGenre = stats.topGenres.first().second
-                    stats.topGenres.forEach { (genre, count) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                genre,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(110.dp),
-                                maxLines = 1
-                            )
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { if (maxGenre == 0) 0f else count.toFloat() / maxGenre },
-                                modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "$count (${if (doneTotal == 0) 0 else (count * 100.0 / doneTotal).roundToInt()}%)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-                }
-                if (stats.topRated.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("Top rated", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    stats.topRated.forEach { e ->
-                        Text(
-                            "${"★".repeat(e.rating)}${"☆".repeat(5 - e.rating)}  ${e.title}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (stats.mostRewatched.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("Most rewatched", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    stats.mostRewatched.forEach { e ->
-                        Text(
-                            "${e.title} — ×${e.rewatches}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showStats = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("View stats") }
             }
 
             SectionCard("TMDB API key (optional)") {
@@ -642,6 +565,116 @@ fun SettingsScreen(
         )
     }
 
+    if (showStats) {
+        AlertDialog(
+            onDismissRequest = { showStats = false },
+            title = { Text("Stats", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        buildString {
+                            val doneTotal = state.entries.count { it.status == Status.DONE }
+                            val watchingTotal = state.entries.count { it.status == Status.WATCHING }
+                            fun pct(part: Int) = if (doneTotal == 0) 0 else (part * 100.0 / doneTotal).roundToInt()
+                            fun fmt(n: Int) = String.format("%,d", n)
+                            append("${state.entries.size} total — ")
+                            append(Status.values().joinToString(" · ") { st -> "${st.label} ${state.entries.count { it.status == st }}" })
+                            append("\n▲ Recommended: ${stats.favoriteFinishedCount} (${stats.favoriteFinishedPct}% of finished)")
+                            append("\nBy type: ")
+                            append(EntryType.values().mapNotNull { t ->
+                                val c = state.entries.count { it.type == t }
+                                if (c > 0) "${t.label} $c" else null
+                            }.joinToString(" · "))
+                            if (stats.finishedByType.isNotEmpty()) {
+                                append("\nFinished by type: ")
+                                append(stats.finishedByType.joinToString(" · ") { (t, c) -> "${t.label} $c (${pct(c)}%)" })
+                            }
+                            append("\nEpisodes watched: ${fmt(stats.episodesWatched)} · Chapters read: ${fmt(stats.chaptersRead)}")
+                            val totalMins = stats.approxHours * 60 + stats.approxMins
+                            val days = totalMins / 1440
+                            val hours = (totalMins % 1440) / 60
+                            val mins = totalMins % 60
+                            append(
+                                "\nWatch/read time: ≈ " +
+                                    if (days > 0) "${days}d ${hours}h" else "${hours}h ${mins}m" +
+                                    " (${fmt(totalMins / 60)}h total, est. 24 min/ep, 12 min/ch)"
+                            )
+                            if (watchingTotal > 0) {
+                                append("\nIn progress: $watchingTotal title(s) · ${fmt(stats.episodesLeft)} episodes left")
+                            }
+                            if (stats.ratedCount > 0) {
+                                append("\nAverage rating: ${String.format("%.1f", stats.avgRating)} ★ (${stats.ratedCount} rated)")
+                            }
+                            append("\nFinished this month: ${stats.finishedThisMonth} · this year: ${stats.finishedThisYear}")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (stats.topGenres.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Top genres (finished)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        val doneTotal = state.entries.count { it.status == Status.DONE }
+                        val maxGenre = stats.topGenres.first().second
+                        stats.topGenres.forEach { (genre, count) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    genre,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(110.dp),
+                                    maxLines = 1
+                                )
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { if (maxGenre == 0) 0f else count.toFloat() / maxGenre },
+                                    modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "$count (${if (doneTotal == 0) 0 else (count * 100.0 / doneTotal).roundToInt()}%)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                    if (stats.topRated.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Top rated", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        stats.topRated.forEach { e ->
+                            Text(
+                                "${"★".repeat(e.rating)}${"☆".repeat(5 - e.rating)}  ${e.title}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (stats.mostRewatched.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Most rewatched", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        stats.mostRewatched.forEach { e ->
+                            Text(
+                                "${e.title} — ×${e.rewatches}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStats = false }) { Text("Close") }
+            }
+        )
+    }
+
     if (showRefreshConfirm) {
         AlertDialog(
             onDismissRequest = { showRefreshConfirm = false },
@@ -694,6 +727,7 @@ private data class StatsData(
     val episodesWatched: Int,
     val chaptersRead: Int,
     val episodesLeft: Int,
+    val favoriteFinishedCount: Int,
     val favoriteFinishedPct: Int,
     val topGenres: List<Pair<String, Int>>,
     val avgRating: Double,
