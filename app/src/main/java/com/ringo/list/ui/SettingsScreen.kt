@@ -575,45 +575,54 @@ fun SettingsScreen(
                         .heightIn(max = 560.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text(
-                        buildString {
-                            val doneTotal = state.entries.count { it.status == Status.DONE }
-                            val watchingTotal = state.entries.count { it.status == Status.WATCHING }
-                            fun pct(part: Int) = if (doneTotal == 0) 0 else (part * 100.0 / doneTotal).roundToInt()
-                            fun fmt(n: Int) = String.format("%,d", n)
-                            append("${state.entries.size} total — ")
-                            append(Status.values().joinToString(" · ") { st -> "${st.label} ${state.entries.count { it.status == st }}" })
-                            append("\n▲ Recommended: ${stats.favoriteFinishedCount} (${stats.favoriteFinishedPct}% of finished)")
-                            append("\nBy type: ")
-                            append(EntryType.values().mapNotNull { t ->
-                                val c = state.entries.count { it.type == t }
-                                if (c > 0) "${t.label} $c" else null
-                            }.joinToString(" · "))
-                            if (stats.finishedByType.isNotEmpty()) {
-                                append("\nFinished by type: ")
-                                append(stats.finishedByType.joinToString(" · ") { (t, c) -> "${t.label} $c (${pct(c)}%)" })
-                            }
-                            append("\nEpisodes watched: ${fmt(stats.episodesWatched)} · Chapters read: ${fmt(stats.chaptersRead)}")
-                            val totalMins = stats.approxHours * 60 + stats.approxMins
-                            val days = totalMins / 1440
-                            val hours = (totalMins % 1440) / 60
-                            val mins = totalMins % 60
-                            append(
-                                "\nWatch/read time: ≈ " +
-                                    if (days > 0) "${days}d ${hours}h" else "${hours}h ${mins}m" +
-                                    " (${fmt(totalMins / 60)}h total, est. 24 min/ep, 12 min/ch)"
-                            )
-                            if (watchingTotal > 0) {
-                                append("\nIn progress: $watchingTotal title(s) · ${fmt(stats.episodesLeft)} episodes left")
-                            }
-                            if (stats.ratedCount > 0) {
-                                append("\nAverage rating: ${String.format("%.1f", stats.avgRating)} ★ (${stats.ratedCount} rated)")
-                            }
-                            append("\nFinished this month: ${stats.finishedThisMonth} · this year: ${stats.finishedThisYear}")
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    val doneTotal = state.entries.count { it.status == Status.DONE }
+                    val watchingTotal = state.entries.count { it.status == Status.WATCHING }
+                    fun pctOf(part: Int, whole: Int) = if (whole == 0) 0 else (part * 100.0 / whole).roundToInt()
+                    fun fmt(n: Int) = String.format("%,d", n)
+                    Text("Overview", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    StatRow("Total titles", fmt(state.entries.size))
+                    StatRow("Finished", "${fmt(doneTotal)} (${pctOf(doneTotal, state.entries.size)}%)")
+                    StatRow("Watching", "$watchingTotal")
+                    StatRow("Want", "${state.entries.count { it.status == Status.WANT }}")
+                    StatRow("Dropped", "${state.entries.count { it.status == Status.DROPPED }}")
+                    StatRow("▲ Recommended", "${fmt(stats.favoriteFinishedCount)} (${stats.favoriteFinishedPct}% of finished)")
+                    Spacer(Modifier.height(14.dp))
+                    Text("By type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    EntryType.values().forEach { t ->
+                        val c = state.entries.count { it.type == t }
+                        if (c > 0) StatRow(t.label, fmt(c))
+                    }
+                    if (stats.finishedByType.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text("Finished by type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        stats.finishedByType.forEach { (t, c) ->
+                            StatRow(t.label, "$c (${pctOf(c, doneTotal)}%)")
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("Watch time", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    StatRow("Episodes watched", fmt(stats.episodesWatched))
+                    StatRow("Chapters read", fmt(stats.chaptersRead))
+                    val totalMins = stats.approxHours * 60 + stats.approxMins
+                    val days = totalMins / 1440
+                    val hours = (totalMins % 1440) / 60
+                    val mins = totalMins % 60
+                    StatRow(
+                        "Total time",
+                        "≈ ${if (days > 0) "${days}d ${hours}h" else "${hours}h ${mins}m"} (${fmt(totalMins / 60)}h est.)"
                     )
+                    if (watchingTotal > 0) {
+                        StatRow("Episodes left", fmt(stats.episodesLeft))
+                    }
+                    if (stats.ratedCount > 0) {
+                        StatRow("Average rating", "${String.format("%.1f", stats.avgRating)} ★ · ${stats.ratedCount} rated")
+                    }
+                    StatRow("Finished this month", "${stats.finishedThisMonth}")
+                    StatRow("Finished this year", "${stats.finishedThisYear}")
                     if (stats.topGenres.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         Text("Top genres (finished)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -735,6 +744,26 @@ private data class StatsData(
     val topRated: List<com.ringo.list.data.EntryItem>,
     val mostRewatched: List<com.ringo.list.data.EntryItem>
 )
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
 
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {

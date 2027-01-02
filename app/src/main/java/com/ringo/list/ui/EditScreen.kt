@@ -299,8 +299,8 @@ fun EditScreen(
                             modifier = Modifier.fillMaxSize(),
                             alignment = Alignment.Center
                         )
-                        // Fade the image into the page background (Netflix-style),
-                        // with a dark band behind the title for legibility.
+                        // Fade the image smoothly into the page background (Netflix-style).
+                        // Title/meta sit below the hero on the background — no text over the image.
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -308,51 +308,12 @@ fun EditScreen(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
                                             0f to Color.Transparent,
-                                            0.45f to Color.Transparent,
-                                            0.72f to Color.Black.copy(alpha = 0.55f),
-                                            0.92f to Color.Black.copy(alpha = 0.85f),
+                                            0.5f to Color.Transparent,
                                             1f to MaterialTheme.colorScheme.background
                                         )
                                     )
                                 )
                         )
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 20.dp, end = 20.dp, bottom = 34.dp)
-                        ) {
-                            if (favorite) {
-                                Text(
-                                    "▲ Recommended",
-                                    color = Color(0xFFF2A93B),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 6f)
-                                    ),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(
-                                title.ifBlank { existing!!.title },
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 6f)
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                buildString {
-                                    append(type.label)
-                                    yearText.takeIf { it.isNotBlank() }?.let { append(" • $it") }
-                                    append(" • ${status.label}")
-                                },
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 1f), 4f)
-                                ),
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                        }
                     }
                 }
             }
@@ -451,7 +412,36 @@ fun EditScreen(
                     Spacer(Modifier.height(18.dp))
                     Text("Add manually", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
-                } else if (existing!!.synopsis.isNotBlank()) {
+                } else {
+                    if (favorite) {
+                        Text(
+                            "▲ Recommended",
+                            color = Color(0xFFF2A93B),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
+                    Text(
+                        title.ifBlank { existing!!.title },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        buildString {
+                            append(type.label)
+                            yearText.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                            append(" • ${status.label}")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (existing!!.synopsis.isNotBlank()) {
+                        Spacer(Modifier.height(14.dp))
                         Text("Synopsis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -461,8 +451,9 @@ fun EditScreen(
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(16.dp))
                     }
+                    Spacer(Modifier.height(16.dp))
+                }
 
                 if (existing != null) {
                     OutlinedButton(
