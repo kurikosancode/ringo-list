@@ -1,6 +1,7 @@
 package com.ringo.list.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,11 +19,42 @@ import java.util.concurrent.atomic.AtomicReference
 private val Context.dataStore by preferencesDataStore(name = "ringo_list")
 
 /** Bump whenever assets/seed_entries.json changes structurally (renames, favorites, ...). */
-private const val SEED_VERSION = "3"
-private const val SEED_BASE_TS = 1700000000000L
+private const val SEED_VERSION = "4"
 
 private fun normalizeTitle(title: String): String =
     title.lowercase().filter { it.isLetterOrDigit() }
+
+/**
+ * Title canonicalisations applied to existing lists on seed upgrade (v4).
+ * Keep in sync with the rename map used to regenerate seed_entries.json.
+ * Applied in place so covers/genres/progress fetched since seeding are preserved.
+ */
+private val SEED_RENAMES = mapOf(
+    "reincarnatedslime" to "That Time I Got Reincarnated as a Slime",
+    "kaguyasama" to "Kaguya-sama: Love Is War",
+    "cautioushero" to "Cautious Hero: The Hero Is Overpowered but Overly Cautious",
+    "bofuri" to "BOFURI: I Don't Want to Get Hurt, so I'll Max Out My Defense",
+    "misfit" to "The Misfit of Demon King Academy",
+    "highschoolprodigies" to "High School Prodigies Have It Easy Even in Another World!",
+    "theapochetarydiaries" to "The Apothecary Diaries",
+    "steinsgate" to "Steins;Gate",
+    "edenszero" to "Edens Zero",
+    "thenewgate" to "The New Gate",
+    "7thprince" to "I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability",
+    "myheroacademia" to "My Hero Academia",
+    "vinlandsaga" to "Vinland Saga",
+    "madeinabyss" to "Made in Abyss",
+    "mylittlemonster" to "My Little Monster",
+    "risingofshieldhero" to "The Rising of the Shield Hero",
+    "almachan" to "Alma Wants to Be a Family",
+    "haganai" to "Haganai: I Don't Have Many Friends",
+    "kamikatsu" to "Kamikatsu: Working for God in a Godless World",
+    "maoyu" to "Maoyu: Archenemy & Hero",
+    "osamake" to "Osamake: Romcom Where the Childhood Friend Won't Lose",
+    "saekano" to "Saekano: How to Raise a Boring Girlfriend",
+    "chillininmy30s" to "Chillin' in My 30s after Getting Fired from the Demon King's Army",
+    "drugstoreinanotherworld" to "Drug Store in Another World: The Slow Life of a Cheating Pharmacist"
+)
 
 object RepoHolder {
     lateinit var repo: EntryRepository
@@ -33,6 +65,7 @@ class EntryRepository(context: Context) {
     private val appContext = context.applicationContext
     private val key = stringPreferencesKey("state")
     private val seedVersionKey = stringPreferencesKey("seed_version")
+    private val oldSeededV1Key = booleanPreferencesKey("seeded_v1")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -65,15 +98,16 @@ class EntryRepository(context: Context) {
     }
 
     /**
-     * Applies the bundled seed list (assets/seed_entries.json) when the seed version
-     * advances. Untouched seed entries (createdAt/updatedAt == SEED_BASE_TS) are
-     * replaced by the new seed; entries the user added or edited since are preserved.
+     * Seed handling on version advance:
+     * - Empty list (fresh install): install the bundled seed (assets/seed_entries.json).
+     * - Existing list: apply title renames in place (preserving covers/genres/progress
+     *   fetched or edited since seeding — replacing entries would wipe that data) and
+     *   merge any Want duplicates created by renames in favour of Watched.
      * Clearing the list does not re-seed: the version stays recorded.
      */
     private suspend fun seedIfNeeded() {
         val prefs = appContext.dataStore.data.first()
         if (prefs[seedVersionKey] == SEED_VERSION) return
-        // Old v1 installs used a boolean flag; treat any existing list as v1 data.
         val seed = runCatching {
             val raw = appContext.assets.open("seed_entries.json").use {
                 it.readBytes().toString(Charsets.UTF_8)
@@ -81,20 +115,38 @@ class EntryRepository(context: Context) {
             json.decodeFromString<List<EntryItem>>(raw)
         }.getOrNull() ?: return
         if (seed.isEmpty()) return
-        val seedKeys = seed.map { it.type to normalizeTitle(it.title) }.toSet()
         // Base off the persisted state, not _state, which may not have loaded yet.
         val base = prefs[key]?.let { raw ->
             runCatching { json.decodeFromString(AppState.serializer(), raw) }.getOrNull()
         } ?: _state.value
-        val preserved = base.entries.filter { e ->
-            e.updatedAt != SEED_BASE_TS && (e.type to normalizeTitle(e.title)) !in seedKeys
+        val previouslySeeded = prefs[seedVersionKey] != null || prefs[oldSeededV1Key] == true
+        val migrated = when {
+            base.entries.isEmpty() && !previouslySeeded -> seed
+            base.entries.isEmpty() -> emptyList()
+            else -> migrateRenames(base.entries)
         }
-        val next = base.copy(entries = seed + preserved)
+        val next = base.copy(entries = migrated)
         pendingLocal.set(next)
         _state.value = next
         appContext.dataStore.edit { editPrefs ->
             editPrefs[key] = json.encodeToString(AppState.serializer(), next)
             editPrefs[seedVersionKey] = SEED_VERSION
+        }
+    }
+
+    private fun migrateRenames(entries: List<EntryItem>): List<EntryItem> {
+        val renamed = entries.map { e ->
+            val canonical = SEED_RENAMES[normalizeTitle(e.title)]
+            if (canonical != null && canonical != e.title) e.copy(title = canonical) else e
+        }
+        val watchedKeys = renamed
+            .filter { it.status == Status.DONE || it.status == Status.DROPPED }
+            .map { it.type to normalizeTitle(it.title) }
+            .toSet()
+        val seen = mutableSetOf<Pair<EntryType, String>>()
+        return renamed.filter { e ->
+            val k = e.type to normalizeTitle(e.title)
+            if (e.status == Status.WANT && k in watchedKeys) false else seen.add(k)
         }
     }
 

@@ -79,7 +79,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ringo.list.data.AppState
 import com.ringo.list.data.EntryItem
 import com.ringo.list.data.EntryType
@@ -92,6 +95,26 @@ import java.util.Locale
 
 private const val SEED_BASE_TS = 1700000000000L
 private val GOLD = Color(0xFFF2A93B)
+
+/** Small dark circle with the ▲ mark, overlaid on a cover's top-left corner. */
+@Composable
+private fun FavoriteBadge(modifier: Modifier = Modifier, size: Dp, fontSize: TextUnit) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "▲",
+            color = GOLD,
+            fontSize = fontSize,
+            lineHeight = fontSize,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -714,15 +737,11 @@ private fun Shelf(
                             modifier = Modifier.size(width = 42.dp, height = 62.dp).clip(RoundedCornerShape(8.dp))
                         )
                         if (entry.favorite) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .clip(RoundedCornerShape(bottomEnd = 8.dp))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Text("▲", color = GOLD, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                            }
+                            FavoriteBadge(
+                                modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
+                                size = 16.dp,
+                                fontSize = 9.sp
+                            )
                         }
                     }
                     Spacer(Modifier.width(10.dp))
@@ -912,15 +931,11 @@ private fun EntryRow(
                     modifier = Modifier.size(width = 52.dp, height = 76.dp).clip(RoundedCornerShape(8.dp))
                 )
                 if (entry.favorite) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(bottomEnd = 8.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text("▲", color = GOLD, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                    }
+                    FavoriteBadge(
+                        modifier = Modifier.align(Alignment.TopStart).padding(3.dp),
+                        size = 18.dp,
+                        fontSize = 10.sp
+                    )
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -1065,15 +1080,11 @@ private fun GridCard(
                     modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
                 )
                 if (entry.favorite) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(bottomEnd = 8.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text("▲", color = GOLD, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                    }
+                    FavoriteBadge(
+                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
+                        size = 20.dp,
+                        fontSize = 11.sp
+                    )
                 }
                 if (selecting && selected) {
                     Box(

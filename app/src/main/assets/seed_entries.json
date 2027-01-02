@@ -120,26 +120,6 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "279edb6e-64c4-58bb-8a27-43ef1582e72e",
-  "title": "Alma-chan",
-  "type": "ANIME",
-  "status": "WANT",
-  "year": null,
-  "coverUrl": null,
-  "synopsis": "",
-  "progress": 0,
-  "total": 0,
-  "rating": 0,
-  "favorite": false,
-  "finishedAt": null,
-  "rewatches": 0,
-  "note": "",
-  "source": "",
-  "externalId": "",
-  "createdAt": 1700000000000,
-  "updatedAt": 1700000000000
- },
- {
   "id": "3b824dac-4000-5109-bf3b-1af360b848f2",
   "title": "Amagami SS",
   "type": "ANIME",
@@ -480,8 +460,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "a9c31a5c-0429-5cc9-9c36-c879af3f3434",
-  "title": "Chillin' in My 30s",
+  "id": "52dd052e-0b95-5499-b5c1-74a7790b1936",
+  "title": "Chillin' in My 30s after Getting Fired from the Demon King's Army",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -820,8 +800,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "a306fbe8-2e26-5fb5-a0fc-3f166e67d85d",
-  "title": "Drugstore in Another World",
+  "id": "4899853c-9593-5790-b559-8cf683014dd0",
+  "title": "Drug Store in Another World: The Slow Life of a Cheating Pharmacist",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -1220,8 +1200,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "79a789c7-f0a7-51eb-a040-fc034f2cae23",
-  "title": "Haganai",
+  "id": "44f46a26-cd58-5fa5-bd8e-0e58beaad1f8",
+  "title": "Haganai: I Don't Have Many Friends",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -1540,8 +1520,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "f5cc0609-3fec-59ea-beed-47d2e60f0b60",
-  "title": "Kamikatsu",
+  "id": "cb8dd845-09f2-59ea-813f-71595f34546e",
+  "title": "Kamikatsu: Working for God in a Godless World",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -1980,8 +1960,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "232cf2bf-0801-5b4e-99d7-28df9032aaab",
-  "title": "Maoyu",
+  "id": "ff1e1286-9184-5902-a0bb-105c76e0531b",
+  "title": "Maoyu: Archenemy & Hero",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -2300,8 +2280,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "e01b6e9c-7f96-5cc9-8b7d-6b4b366381f5",
-  "title": "Osamake",
+  "id": "5cf64630-454e-5019-9c8b-317552226ff6",
+  "title": "Osamake: Romcom Where the Childhood Friend Won't Lose",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -2520,8 +2500,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "6395b2ab-6537-5e64-8f03-3cbb1e4e6441",
-  "title": "Saekano",
+  "id": "d60b2c85-3b4c-5e7e-936b-5b7f634b2e03",
+  "title": "Saekano: How to Raise a Boring Girlfriend",
   "type": "ANIME",
   "status": "WANT",
   "year": null,
@@ -3920,8 +3900,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "c41088b3-8c40-512f-b579-d90592318714",
-  "title": "Reincarnated slime",
+  "id": "4231c1a7-6cbc-55e0-a1b0-da9a8f81bdb8",
+  "title": "That Time I Got Reincarnated as a Slime",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4020,8 +4000,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "daee7dfa-bc2c-573c-baa5-c96fffc6d01f",
-  "title": "Kaguya sama",
+  "id": "8cde51f4-c6e0-5afb-83b7-f52d7b3133e5",
+  "title": "Kaguya-sama: Love Is War",
   "type": "ANIME",
   "status": "DROPPED",
   "year": null,
@@ -4240,8 +4220,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "6bc5310d-5309-504a-8441-8246a4484122",
-  "title": "Cautious hero",
+  "id": "dd9a1da1-56ad-52d2-909a-e4a0b275db97",
+  "title": "Cautious Hero: The Hero Is Overpowered but Overly Cautious",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4360,8 +4340,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "0bfe2df2-deb9-5b5b-a223-c582bde088cb",
-  "title": "Bofuri",
+  "id": "f4b9440a-28df-55c5-865e-1492cd119e6f",
+  "title": "BOFURI: I Don't Want to Get Hurt, so I'll Max Out My Defense",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4441,7 +4421,7 @@
  },
  {
   "id": "9a688a84-5176-5681-ab6f-ac9a6af88b27",
-  "title": "My hero academia",
+  "title": "My Hero Academia",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4801,7 +4781,7 @@
  },
  {
   "id": "623c4167-8218-5ad0-a637-1e46893e3b7a",
-  "title": "Vinland saga",
+  "title": "Vinland Saga",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4901,7 +4881,7 @@
  },
  {
   "id": "d7f9e472-6072-5567-b394-e4bfcf181747",
-  "title": "Made in abyss",
+  "title": "Made in Abyss",
   "type": "ANIME",
   "status": "DROPPED",
   "year": null,
@@ -4920,8 +4900,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "39f3f538-a6ba-5eb5-b05d-9c68ada0f890",
-  "title": "Rising of shield hero",
+  "id": "d19827d4-255f-5a22-9253-6f43b2bdc7dd",
+  "title": "The Rising of the Shield Hero",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -4961,7 +4941,7 @@
  },
  {
   "id": "417665c4-a4db-50af-90cf-28c32e8f0050",
-  "title": "My little monster",
+  "title": "My Little Monster",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -5000,8 +4980,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "bc3683cb-fb03-5308-9e80-f6b6658db37c",
-  "title": "Misfit",
+  "id": "f5babd60-6ca8-51d9-a0b0-e2792fb65f5c",
+  "title": "The Misfit of Demon King Academy",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -5120,8 +5100,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "52df09d0-11f6-5695-a658-c39b1c8fe6e5",
-  "title": "Highschool Prodigies",
+  "id": "322f6534-af58-5dae-b314-a042703bde73",
+  "title": "High School Prodigies Have It Easy Even in Another World!",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -5821,7 +5801,7 @@
  },
  {
   "id": "9a7c265c-a66b-5b74-a3df-21ca0939ef0d",
-  "title": "Edens zero",
+  "title": "Edens Zero",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -5980,8 +5960,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "159ffe01-1c9a-5312-be7e-b92f7df9c867",
-  "title": "The apochetary diaries",
+  "id": "02484047-7f01-5177-995c-1e3feb3c8eab",
+  "title": "The Apothecary Diaries",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -6041,7 +6021,7 @@
  },
  {
   "id": "04164151-e1b5-5cdd-a029-865388c07fc1",
-  "title": "Steins gate",
+  "title": "Steins;Gate",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -6721,7 +6701,7 @@
  },
  {
   "id": "fe025c31-ffb6-55cb-8811-ad396ae6b5a2",
-  "title": "The new gate",
+  "title": "The New Gate",
   "type": "ANIME",
   "status": "DONE",
   "year": null,
@@ -6900,8 +6880,8 @@
   "updatedAt": 1700000000000
  },
  {
-  "id": "62228f05-4ac2-5de1-8757-e4265b9bcce6",
-  "title": "7th Prince",
+  "id": "e557cea2-1f22-5684-a5c1-3ea861c3f7d6",
+  "title": "I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability",
   "type": "ANIME",
   "status": "DONE",
   "year": null,

@@ -48,8 +48,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -385,7 +387,11 @@ fun EditScreen(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                                        colorStops = arrayOf(
+                                            0f to Color.Transparent,
+                                            0.55f to Color.Black.copy(alpha = 0.38f),
+                                            1f to Color.Black.copy(alpha = 0.85f)
+                                        )
                                     )
                                 )
                         )
@@ -398,14 +404,18 @@ fun EditScreen(
                                 Text(
                                     "▲ Recommended",
                                     color = Color(0xFFF2A93B),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 6f)
+                                    ),
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
                                 title.ifBlank { existing!!.title },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 6f)
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -416,8 +426,10 @@ fun EditScreen(
                                     yearText.takeIf { it.isNotBlank() }?.let { append(" • $it") }
                                     append(" • ${status.label}")
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 1f), 4f)
+                                ),
+                                color = Color.White.copy(alpha = 0.92f)
                             )
                         }
                     }
