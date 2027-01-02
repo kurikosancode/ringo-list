@@ -277,14 +277,14 @@ class EntryRepository(context: Context) {
         })
     }
 
-    /** Metadata refresh: overwrite year/total/synopsis from a lookup; cover only if missing. No updatedAt bump. */
+    /** Metadata refresh: overwrite year/total/synopsis/genres/cover from a lookup. No updatedAt bump. */
     fun refreshMeta(id: String, coverUrl: String?, year: Int?, total: Int, synopsis: String, genres: List<String> = emptyList()) =
         update { s ->
             s.copy(entries = s.entries.map { e ->
                 if (e.id != id) e else {
                     val effectiveTotal = if (total > 0) total else e.total
                     e.copy(
-                        coverUrl = e.coverUrl ?: coverUrl,
+                        coverUrl = coverUrl ?: e.coverUrl,
                         year = year ?: e.year,
                         total = effectiveTotal,
                         progress = completedProgress(e, effectiveTotal),

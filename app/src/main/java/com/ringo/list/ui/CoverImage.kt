@@ -55,12 +55,23 @@ private object CoverDiskCache {
     }
 }
 
+/** Decodes with a power-of-two sample size so huge covers don't blow memory in grids. */
+private fun decodeSampled(bytes: ByteArray, maxDim: Int = 900): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+}
+
 /** Loads a cover: memory cache → disk cache → network. Letter placeholder on failure. */
 @Composable
 fun CoverImage(
     url: String?,
     title: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center
 ) {
     val context = LocalContext.current.applicationContext
     var bitmap by remember(url) { mutableStateOf(url?.let { CoverMemoryCache.get(it) }) }
@@ -69,9 +80,7 @@ fun CoverImage(
         val decoded = withContext(Dispatchers.IO) {
             val bytes = CoverDiskCache.read(context, url)
                 ?: SearchApi.fetchCover(url)?.also { CoverDiskCache.write(context, url, it) }
-            bytes?.let { raw ->
-                runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap() }.getOrNull()
-            }
+            bytes?.let { raw -> runCatching { decodeSampled(raw) }.getOrNull() }
         }
         CoverMemoryCache.put(url, decoded)
         bitmap = decoded
@@ -96,7 +105,13 @@ fun CoverImage(
     ) {
         val bmp = bitmap
         if (bmp != null) {
-            Image(bitmap = bmp, contentDescription = title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(
+                bitmap = bmp,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = alignment
+            )
         } else {
             Text(
                 text = title.trim().firstOrNull()?.uppercase() ?: "?",

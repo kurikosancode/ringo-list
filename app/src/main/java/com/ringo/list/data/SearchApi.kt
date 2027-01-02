@@ -201,7 +201,7 @@ object SearchApi {
      */
     suspend fun searchAniList(q: String, mediaType: String = "ANIME"): List<SearchResult> {
         val escapedSearch = "\"" + q.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        val gql = "query (\$search: String) { Page(perPage: 10) { media(search: \$search, type: $mediaType, sort: SEARCH_MATCH) { id title { english romaji } coverImage { large } episodes seasonYear format genres description } } }"
+        val gql = "query (\$search: String) { Page(perPage: 10) { media(search: \$search, type: $mediaType, sort: SEARCH_MATCH) { id title { english romaji } coverImage { extraLarge large } episodes seasonYear format genres description } } }"
         val body = "{\"query\": \"$gql\", \"variables\": {\"search\": $escapedSearch}}"
         val root = postJson("https://graphql.anilist.co", body)
         val media = root.jsonObject.obj("data")?.obj("Page")?.arr("media") ?: return emptyList()
@@ -220,7 +220,7 @@ object SearchApi {
                 title = title,
                 type = if (node.str("format") == "MOVIE") EntryType.MOVIE else EntryType.ANIME,
                 year = node.int("seasonYear"),
-                coverUrl = node.obj("coverImage")?.str("large"),
+                coverUrl = node.obj("coverImage")?.str("extraLarge") ?: node.obj("coverImage")?.str("large"),
                 synopsis = description,
                 total = node.int("episodes") ?: 0,
                 genres = node.arr("genres").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
@@ -292,7 +292,8 @@ object SearchApi {
                 if (r.str("type") == "cover_art") {
                     val fileName = r.obj("attributes")?.str("fileName")
                     if (fileName != null && mangaId.isNotBlank()) {
-                        cover = "https://uploads.mangadex.org/covers/$mangaId/$fileName.512.jpg"
+                        // No .512 suffix: full-size cover (hero needs the resolution; disk cache handles bandwidth).
+                        cover = "https://uploads.mangadex.org/covers/$mangaId/$fileName"
                     }
                 }
             }
@@ -342,7 +343,7 @@ object SearchApi {
                 title = title,
                 type = if (isMovie) EntryType.MOVIE else EntryType.TV,
                 year = yearOf(item.str("first_air_date") ?: item.str("release_date")),
-                coverUrl = poster?.let { "https://image.tmdb.org/t/p/w342$it" },
+                coverUrl = poster?.let { "https://image.tmdb.org/t/p/w780$it" },
                 synopsis = item.str("overview").orEmpty(),
                 total = if (isMovie) 1 else 0,
                 genres = item.arr("genre_ids").orEmpty().mapNotNull { gidEl ->
@@ -354,6 +355,14 @@ object SearchApi {
                 externalId = item.int("id")?.toString().orEmpty()
             )
         }
+    }
+
+    /** TMDB TV episode count (not included in multi-search results). Null on any failure. */
+    suspend fun tmdbEpisodeCount(id: String, apiKey: String): Int? = try {
+        val root = get("https://api.themoviedb.org/3/tv/${enc(id)}?api_key=${enc(apiKey)}")
+        root.jsonObject.int("number_of_episodes")
+    } catch (_: Exception) {
+        null
     }
 
     /** Downloads a cover image. Returns null on any failure — UI shows a placeholder. */

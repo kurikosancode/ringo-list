@@ -138,13 +138,25 @@ fun EditScreen(
         vm.recordSearch(queryToUse)
         scope.launch {
             try {
-                results = SearchApi.search(source, queryToUse, state.tmdbKey)
+                var found = SearchApi.search(source, queryToUse, state.tmdbKey)
+                if (found.isEmpty() && source == SearchSource.ANIME) {
+                    found = runCatching { SearchApi.searchAniList(queryToUse) }.getOrDefault(emptyList())
+                }
+                results = found
                 searchedOnce = true
                 if (results.isEmpty()) searchError = "No results for “$queryToUse”"
             } catch (e: Exception) {
-                results = emptyList()
-                searchedOnce = true
-                searchError = e.message ?: "Search failed. Check your connection."
+                val ani = if (source == SearchSource.ANIME) {
+                    runCatching { SearchApi.searchAniList(queryToUse) }.getOrDefault(emptyList())
+                } else emptyList()
+                if (ani.isNotEmpty()) {
+                    results = ani
+                    searchedOnce = true
+                } else {
+                    results = emptyList()
+                    searchedOnce = true
+                    searchError = e.message ?: "Search failed. Check your connection."
+                }
             } finally {
                 searching = false
             }
@@ -271,116 +283,21 @@ fun EditScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(padding)
-                .padding(horizontal = 16.dp)
         ) {
-            if (isNew) {
-                Text("Search online", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Tap a result to add it straight to Want. Or fill the form below to add something manually.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SearchSource.values().forEach { src ->
-                        FilterChip(
-                            selected = source == src,
-                            onClick = {
-                                source = src
-                                results = emptyList()
-                                searchedOnce = false
-                                searchError = null
-                            },
-                            label = { Text(src.label) }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Search titles…") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        singleLine = true
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = ::runSearch, enabled = !searching && searchQuery.isNotBlank()) {
-                        if (searching) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Search")
-                        }
-                    }
-                }
-                if (searchQuery.isBlank() && state.searchHistory.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Recent:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        state.searchHistory.forEach { term ->
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    searchQuery = term
-                                    runSearch(term)
-                                },
-                                label = { Text(term) }
-                            )
-                        }
-                    }
-                }
-                if (source == SearchSource.SHOWS && state.tmdbKey.isBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "TV/Movie search needs a TMDB key — add one in Settings. Anime & manga search work without a key.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                searchError?.let { err ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(err, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                }
-                if (results.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    results.forEach { result ->
-                        SearchResultRow(result = result, onClick = { quickAdd(result) })
-                        Spacer(Modifier.height(8.dp))
-                    }
-                } else if (searchedOnce && !searching && searchError == null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("No results.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(18.dp))
-                Text("Add manually", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
-            } else {
-                // Netflix-style hero: cover backdrop with title overlay (when a cover exists).
+            // Full-bleed Netflix-style hero (edge-to-edge, no side margins) when a cover exists.
+            if (!isNew) {
                 val heroUrl = coverUrl.ifBlank { existing!!.coverUrl.orEmpty() }
                 if (heroUrl.isNotBlank()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .height(260.dp)
                     ) {
                         CoverImage(
                             url = heroUrl.trim(),
                             title = title.ifBlank { "Cover" },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            alignment = Alignment.TopCenter
                         )
                         Box(
                             Modifier
@@ -398,7 +315,7 @@ fun EditScreen(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(16.dp)
+                                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
                         ) {
                             if (favorite) {
                                 Text(
@@ -433,307 +350,402 @@ fun EditScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
                 }
-                if (existing!!.synopsis.isNotBlank()) {
-                    Text("Synopsis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                if (isNew) {
+                    Text("Search online", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        existing.synopsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
+                        "Tap a result to add it straight to Want. Or fill the form below to add something manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
-
-            if (existing != null) {
-                OutlinedButton(
-                    onClick = {
-                        if (refreshing) return@OutlinedButton
-                        refreshing = true
-                        vm.searchCandidates(existing) { candidates, error ->
-                            refreshing = false
-                            if (error != null) {
-                                Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchSource.values().forEach { src ->
+                            FilterChip(
+                                selected = source == src,
+                                onClick = {
+                                    source = src
+                                    results = emptyList()
+                                    searchedOnce = false
+                                    searchError = null
+                                },
+                                label = { Text(src.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Search titles…") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            singleLine = true
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = ::runSearch, enabled = !searching && searchQuery.isNotBlank()) {
+                            if (searching) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             } else {
-                                refreshCandidates = candidates
+                                Text("Search")
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (refreshing) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Refreshing…")
-                    } else {
-                        Text("↻  Refresh info online (cover, year, totals)")
                     }
+                    if (searchQuery.isBlank() && state.searchHistory.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Recent:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            state.searchHistory.forEach { term ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        searchQuery = term
+                                        runSearch(term)
+                                    },
+                                    label = { Text(term) }
+                                )
+                            }
+                        }
+                    }
+                    if (source == SearchSource.SHOWS && state.tmdbKey.isBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "TV/Movie search needs a TMDB key — add one in Settings. Anime & manga search work without a key.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    searchError?.let { err ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(err, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (results.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        results.forEach { result ->
+                            SearchResultRow(result = result, onClick = { quickAdd(result) })
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    } else if (searchedOnce && !searching && searchError == null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("No results.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text("Add manually", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                } else if (existing!!.synopsis.isNotBlank()) {
+                        Text("Synopsis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            existing.synopsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(16.dp))
+                    }
+
+                if (existing != null) {
+                    OutlinedButton(
+                        onClick = {
+                            if (refreshing) return@OutlinedButton
+                            refreshing = true
+                            vm.searchCandidates(existing) { candidates, error ->
+                                refreshing = false
+                                if (error != null) {
+                                    Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    refreshCandidates = candidates
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Refreshing…")
+                        } else {
+                            Text("↻  Refresh info online (cover, year, totals)")
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
+
+                // Title
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; titleError = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Title *") },
+                    isError = titleError,
+                    supportingText = { if (titleError) Text("Title is required") },
+                    singleLine = true
+                )
                 Spacer(Modifier.height(12.dp))
-            }
 
-            // Title
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it; titleError = false },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Title *") },
-                isError = titleError,
-                supportingText = { if (titleError) Text("Title is required") },
-                singleLine = true
-            )
-            Spacer(Modifier.height(12.dp))
-
-            // Type
-            Text("Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EntryType.values().forEach { t ->
-                    FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
-                }
-            }
-
-            existing?.genres?.takeIf { it.isNotEmpty() }?.let { genres ->
-                Spacer(Modifier.height(12.dp))
-                Text("Genres", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                // Type
+                Text("Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    genres.forEach { g ->
-                        FilterChip(selected = false, enabled = false, onClick = {}, label = { Text(g) })
+                    EntryType.values().forEach { t ->
+                        FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
                     }
                 }
-            }
-            Spacer(Modifier.height(14.dp))
 
-            // Status
-            Text("Status", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Status.values().forEach { s ->
-                    FilterChip(
-                        selected = status == s,
-                        onClick = {
-                            status = s
-                            if (s == Status.DONE && finishedText.isBlank()) {
-                                finishedText = LocalDate.now().toString()
-                            }
-                            if (s == Status.WATCHING && startedText.isBlank()) {
-                                startedText = LocalDate.now().toString()
-                            }
-                        },
-                        label = { Text(s.label) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-
-            // Progress: two clean fields + slider when the total is known (no steppers).
-            Text("Progress", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = progressText,
-                    onValueChange = { progressText = it.filter { c -> c.isDigit() } },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Current") },
-                    placeholder = { Text("0") },
-                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                Text(
-                    "of",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = totalText,
-                    onValueChange = { totalText = it.filter { c -> c.isDigit() } },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Total") },
-                    placeholder = { Text("—") },
-                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-            }
-            val totalValue = totalText.toIntOrNull()
-            if (totalValue != null && totalValue > 0) {
-                val currentValue = (progressText.toIntOrNull() ?: 0).coerceIn(0, totalValue)
-                Slider(
-                    value = currentValue.toFloat(),
-                    onValueChange = { progressText = it.roundToInt().toString() },
-                    valueRange = 0f..totalValue.toFloat(),
-                    steps = if (totalValue in 2..50) totalValue - 1 else 0,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = run {
-                    val cur = progressText.toIntOrNull() ?: 0
-                    val tot = totalText.toIntOrNull()
-                    when {
-                        type == EntryType.MOVIE -> "1 = watched · 0 = not watched"
-                        tot != null && tot > 0 -> "$cur of $tot ${type.progressNoun}"
-                        cur > 0 -> "$cur ${type.progressNoun} so far"
-                        else -> "Unknown total? Leave Total blank."
+                existing?.genres?.takeIf { it.isNotEmpty() }?.let { genres ->
+                    Spacer(Modifier.height(12.dp))
+                    Text("Genres", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        genres.forEach { g ->
+                            FilterChip(selected = false, enabled = false, onClick = {}, label = { Text(g) })
+                        }
                     }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(14.dp))
-
-            // Rating
-            Text(
-                "Rating" + if (rating > 0) " — $rating / 5" else " — not rated",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            StarPicker(rating = rating, onPick = { rating = it })
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = favorite, onCheckedChange = { favorite = it })
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text("▲ Recommended", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Your triangle mark — good / would recommend",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-            }
-            Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
 
-            // Year + started / finished dates on one tidy row
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = yearText,
-                    onValueChange = { yearText = it.filter { c -> c.isDigit() }.take(4) },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Year") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = startedText,
-                    onValueChange = { startedText = it; startedError = false },
-                    modifier = Modifier.weight(1.35f),
-                    label = { Text("Started") },
-                    placeholder = { Text("yyyy-MM-dd") },
-                    isError = startedError,
-                    supportingText = { if (startedError) Text("Use e.g. 2026-12-30") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = finishedText,
-                    onValueChange = { finishedText = it; finishedError = false },
-                    modifier = Modifier.weight(1.35f),
-                    label = { Text("Finished") },
-                    placeholder = { Text("yyyy-MM-dd") },
-                    isError = finishedError,
-                    supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
-                    singleLine = true
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = coverUrl,
-                onValueChange = { coverUrl = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Cover URL (optional)") },
-                singleLine = true
-            )
-            if (coverUrl.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                CoverImage(
-                    url = coverUrl.trim(),
-                    title = title.ifBlank { "Cover" },
-                    modifier = Modifier.size(width = 96.dp, height = 140.dp).clip(RoundedCornerShape(10.dp))
-                )
-            }
-            Spacer(Modifier.height(14.dp))
+                // Status
+                Text("Status", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Status.values().forEach { s ->
+                        FilterChip(
+                            selected = status == s,
+                            onClick = {
+                                status = s
+                                if (s == Status.DONE && finishedText.isBlank()) {
+                                    finishedText = LocalDate.now().toString()
+                                }
+                                if (s == Status.WATCHING && startedText.isBlank()) {
+                                    startedText = LocalDate.now().toString()
+                                }
+                            },
+                            label = { Text(s.label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
 
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Note") },
-                placeholder = { Text("Your thoughts, where to continue, season, etc.") },
-                minLines = 3,
-                maxLines = 6
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = tagsText,
-                onValueChange = { tagsText = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Tags (comma separated)") },
-                placeholder = { Text("e.g. Dub, Weekend shorts, Recommended by Sam") },
-                singleLine = true
-            )
-            Spacer(Modifier.height(20.dp))
-
-            if (existing != null && existing.status == Status.DONE) {
-                if (rewatches > 0) {
+                // Progress: two clean fields + slider when the total is known (no steppers).
+                Text("Progress", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = progressText,
+                        onValueChange = { progressText = it.filter { c -> c.isDigit() } },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Current") },
+                        placeholder = { Text("0") },
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
                     Text(
-                        "Rewatches: $rewatches",
+                        "of",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = totalText,
+                        onValueChange = { totalText = it.filter { c -> c.isDigit() } },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Total") },
+                        placeholder = { Text("—") },
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
                 }
-                OutlinedButton(
-                    onClick = {
-                        rewatches += 1
-                        status = Status.WATCHING
-                        progressText = ""
-                        finishedText = ""
-                        startedText = LocalDate.now().toString()
+                val totalValue = totalText.toIntOrNull()
+                if (totalValue != null && totalValue > 0) {
+                    val currentValue = (progressText.toIntOrNull() ?: 0).coerceIn(0, totalValue)
+                    Slider(
+                        value = currentValue.toFloat(),
+                        onValueChange = { progressText = it.roundToInt().toString() },
+                        valueRange = 0f..totalValue.toFloat(),
+                        steps = if (totalValue in 2..50) totalValue - 1 else 0,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = run {
+                        val cur = progressText.toIntOrNull() ?: 0
+                        val tot = totalText.toIntOrNull()
+                        when {
+                            type == EntryType.MOVIE -> "1 = watched · 0 = not watched"
+                            tot != null && tot > 0 -> "$cur of $tot ${type.progressNoun}"
+                            cur > 0 -> "$cur ${type.progressNoun} so far"
+                            else -> "Unknown total? Leave Total blank."
+                        }
                     },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("↺  Start rewatch #${rewatches + 1}")
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+
+                // Rating
+                Text(
+                    "Rating" + if (rating > 0) " — $rating / 5" else " — not rated",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                StarPicker(rating = rating, onPick = { rating = it })
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = favorite, onCheckedChange = { favorite = it })
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("▲ Recommended", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Your triangle mark — good / would recommend",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
-            }
 
-            if (!isNew) {
-                OutlinedButton(
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Delete entry", color = MaterialTheme.colorScheme.error)
+                // Year + started / finished dates on one tidy row
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = yearText,
+                        onValueChange = { yearText = it.filter { c -> c.isDigit() }.take(4) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Year") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = startedText,
+                        onValueChange = { startedText = it; startedError = false },
+                        modifier = Modifier.weight(1.35f),
+                        label = { Text("Started") },
+                        placeholder = { Text("yyyy-MM-dd") },
+                        isError = startedError,
+                        supportingText = { if (startedError) Text("Use e.g. 2026-12-30") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = finishedText,
+                        onValueChange = { finishedText = it; finishedError = false },
+                        modifier = Modifier.weight(1.35f),
+                        label = { Text("Finished") },
+                        placeholder = { Text("yyyy-MM-dd") },
+                        isError = finishedError,
+                        supportingText = { if (finishedError) Text("Use e.g. 2026-12-30") },
+                        singleLine = true
+                    )
                 }
-                Spacer(Modifier.height(16.dp))
-            }
-            Spacer(Modifier.height(40.dp))
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = coverUrl,
+                    onValueChange = { coverUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Cover URL (optional)") },
+                    singleLine = true
+                )
+                if (coverUrl.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    CoverImage(
+                        url = coverUrl.trim(),
+                        title = title.ifBlank { "Cover" },
+                        modifier = Modifier.size(width = 96.dp, height = 140.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Note") },
+                    placeholder = { Text("Your thoughts, where to continue, season, etc.") },
+                    minLines = 3,
+                    maxLines = 6
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Tags (comma separated)") },
+                    placeholder = { Text("e.g. Dub, Weekend shorts, Recommended by Sam") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(20.dp))
+
+                if (existing != null && existing.status == Status.DONE) {
+                    if (rewatches > 0) {
+                        Text(
+                            "Rewatches: $rewatches",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            rewatches += 1
+                            status = Status.WATCHING
+                            progressText = ""
+                            finishedText = ""
+                            startedText = LocalDate.now().toString()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("↺  Start rewatch #${rewatches + 1}")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (!isNew) {
+                    OutlinedButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Delete entry", color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+                Spacer(Modifier.height(40.dp))
+            } // inner padded form column
         }
     }
 

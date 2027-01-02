@@ -168,6 +168,13 @@ class MainViewModel : ViewModel() {
                         }.getOrDefault(emptyList())
                         result = TitleMatch.best(aniResults, entry.title)
                     }
+                    if (result != null && result.source == "tmdb" && result.type == EntryType.TV && result.total == 0) {
+                        val matchedResult = result
+                        val count = runCatching {
+                            SearchApi.tmdbEpisodeCount(matchedResult.externalId, snapshot.tmdbKey)
+                        }.getOrNull()
+                        if (count != null && count > 0) result = matchedResult.copy(total = count)
+                    }
                     if (result != null) {
                         if (mode == FetchMode.MISSING_COVERS) {
                             RepoHolder.repo.updateFetchedMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
