@@ -112,13 +112,14 @@ object TitleMatch {
 object SearchApi {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private suspend fun get(url: String): JsonElement = runBlockingIO {
+    private suspend fun get(url: String, bearer: String? = null): JsonElement = runBlockingIO {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 10_000
             requestMethod = "GET"
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "RingoList/1.0 (Android)")
+            if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
         }
         try {
             val code = conn.responseCode
@@ -167,8 +168,17 @@ object SearchApi {
             SearchSource.ANIME -> searchJikan(q)
             SearchSource.MANGA -> searchMangaDex(q)
             SearchSource.SHOWS -> {
-                require(tmdbKey.isNotBlank()) { "Add a free TMDB API key in Settings to search TV/movies" }
-                searchTmdb(q, tmdbKey.trim())
+                val primary = if (tmdbKey.isNotBlank()) {
+                    runCatching { searchTmdb(q, tmdbKey.trim()) }.getOrDefault(emptyList())
+                } else emptyList()
+                if (primary.isNotEmpty()) {
+                    primary
+                } else {
+                    // No TMDB key (or it failed): TVMaze for series + AniList for animated titles.
+                    val tvResults = runCatching { searchTvMaze(q) }.getOrDefault(emptyList())
+                    val aniResults = runCatching { searchAniList(q) }.getOrDefault(emptyList())
+                    (tvResults + aniResults).distinctBy { it.title.lowercase() }
+                }
             }
         }
     }
@@ -327,7 +337,14 @@ object SearchApi {
     // TMDB multi-search — needs a free API key (Settings). TV episode totals aren't in
     // multi-search results, so those are left for the user to fill in when editing.
     private suspend fun searchTmdb(q: String, apiKey: String): List<SearchResult> {
-        val root = get("https://api.themoviedb.org/3/search/multi?api_key=${enc(apiKey)}&query=${enc(q)}&include_adult=false&page=1")
+        val key = apiKey.trim()
+        val isBearer = key.startsWith("eyJ") // v4 Read Access Token vs v3 API key
+        val url = if (isBearer) {
+            "https://api.themoviedb.org/3/search/multi?query=${enc(q)}&include_adult=false&page=1"
+        } else {
+            "https://api.themoviedb.org/3/search/multi?api_key=${enc(key)}&query=${enc(q)}&include_adult=false&page=1"
+        }
+        val root = get(url, bearer = if (isBearer) key else null)
         val results = root.jsonObject.arr("results") ?: return emptyList()
         return results.mapNotNull { el ->
             val item = el.jsonObject
@@ -359,8 +376,50 @@ object SearchApi {
 
     /** TMDB TV episode count (not included in multi-search results). Null on any failure. */
     suspend fun tmdbEpisodeCount(id: String, apiKey: String): Int? = try {
-        val root = get("https://api.themoviedb.org/3/tv/${enc(id)}?api_key=${enc(apiKey)}")
+        val key = apiKey.trim()
+        val isBearer = key.startsWith("eyJ")
+        val url = if (isBearer) {
+            "https://api.themoviedb.org/3/tv/${enc(id)}"
+        } else {
+            "https://api.themoviedb.org/3/tv/${enc(id)}?api_key=${enc(key)}"
+        }
+        val root = get(url, bearer = if (isBearer) key else null)
         root.jsonObject.int("number_of_episodes")
+    } catch (_: Exception) {
+        null
+    }
+
+    // TVMaze — free, no key. Series catalogue used as TMDB fallback.
+    private suspend fun searchTvMaze(q: String): List<SearchResult> {
+        val root = get("https://api.tvmaze.com/search/shows?q=${enc(q)}")
+        val arr = root as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val show = el.jsonObject.obj("show") ?: return@mapNotNull null
+            val title = show.str("name") ?: return@mapNotNull null
+            val summary = show.str("summary").orEmpty()
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+                .replace(Regex("\\s+"), " ").trim()
+            SearchResult(
+                title = title,
+                type = EntryType.TV,
+                year = yearOf(show.str("premiered")),
+                coverUrl = show.obj("image")?.str("original") ?: show.obj("image")?.str("medium"),
+                synopsis = summary,
+                total = 0,
+                genres = show.arr("genres").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                altTitle = show.str("originalTitle")?.takeIf { it != title }.orEmpty(),
+                source = "tvmaze",
+                externalId = show.int("id")?.toString().orEmpty()
+            )
+        }
+    }
+
+    /** TVMaze episode count for a show (length of its episode list). Null on any failure. */
+    suspend fun tvmazeEpisodeCount(id: String): Int? = try {
+        val root = get("https://api.tvmaze.com/shows/${enc(id)}/episodes")
+        (root as? JsonArray)?.size
     } catch (_: Exception) {
         null
     }

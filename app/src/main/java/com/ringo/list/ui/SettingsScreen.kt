@@ -454,7 +454,7 @@ fun SettingsScreen(
 
             SectionCard("TMDB API key (optional)") {
                 Text(
-                    "Only needed to search TV shows & movies online, and for fetching their covers. Get a free key at themoviedb.org → Settings → API. Anime (Jikan) and manga (MangaDex) need no key. The key stays on this device.",
+                    "Recommended for the full TV/movie catalogue, episode counts and best matches — both TMDB key types work (v3 API key or v4 Read Access Token from themoviedb.org → Settings → API). Without a key, series fall back to TVMaze and animated titles to AniList. The key stays on this device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -390,7 +390,7 @@ fun EditScreen(
                     if (source == SearchSource.SHOWS && state.tmdbKey.isBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "TV/Movie search needs a TMDB key — add one in Settings. Anime & manga search work without a key.",
+                            "Tip: add a TMDB key in Settings for the full TV/movie catalogue — without it, series use TVMaze and animated titles use AniList.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )

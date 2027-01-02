@@ -101,8 +101,7 @@ class MainViewModel : ViewModel() {
             }
             targets.forEachIndexed { index, entry ->
                 val source = sourceFor(entry.type)
-                val needsKey = source == SearchSource.SHOWS && snapshot.tmdbKey.isBlank()
-                if (!needsKey) {
+                // SHOWS without a TMDB key still attempts via TVMaze/AniList fallbacks in SearchApi.
                     var primaryOk = true
                     var connectFailure = false
                     val tryJikan = source != SearchSource.ANIME || !jikanBroken || jikanProbePending
@@ -175,6 +174,13 @@ class MainViewModel : ViewModel() {
                         }.getOrNull()
                         if (count != null && count > 0) result = matchedResult.copy(total = count)
                     }
+                    if (result != null && result.source == "tvmaze" && result.type == EntryType.TV && result.total == 0) {
+                        val matchedResult = result
+                        val count = runCatching {
+                            SearchApi.tvmazeEpisodeCount(matchedResult.externalId)
+                        }.getOrNull()
+                        if (count != null && count > 0) result = matchedResult.copy(total = count)
+                    }
                     if (result != null) {
                         if (mode == FetchMode.MISSING_COVERS) {
                             RepoHolder.repo.updateFetchedMeta(entry.id, result.coverUrl, result.year, result.total, result.synopsis, result.genres)
@@ -186,9 +192,6 @@ class MainViewModel : ViewModel() {
                         unmatched.add(entry.title)
                     }
                     delay(SOURCE_DELAY_MS)
-                } else {
-                    unmatched.add(entry.title)
-                }
                 _fetchUnmatched.value = unmatched.toList()
                 withContext(Dispatchers.Main) { onProgress(index + 1, targets.size, matched) }
             }
@@ -205,9 +208,7 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             var candidates: List<SearchResult> = emptyList()
             var error: String? = null
-            if (source == SearchSource.SHOWS && tmdbKey.isBlank()) {
-                error = "Add a TMDB key in Settings to look this up"
-            } else {
+            run {
                 try {
                     candidates = SearchApi.search(source, entry.title, tmdbKey).take(3)
                 } catch (e: Exception) {
