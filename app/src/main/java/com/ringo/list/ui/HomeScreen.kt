@@ -209,16 +209,14 @@ fun HomeScreen(
                     e.genres.any { it.contains(q, ignoreCase = true) })
         }
         when (state.sortMode) {
-            // Recommended (▲) titles first, then most recently updated.
-            SortMode.UPDATED -> base.sortedWith(
-                compareByDescending<EntryItem> { it.favorite }.thenByDescending { it.updatedAt }
-            )
+            // Pure recency — NOT favorites-first, so equal-timestamp seed entries
+            // keep the user's original sequential list order.
+            SortMode.UPDATED -> base.sortedByDescending { it.updatedAt }
             SortMode.TITLE -> base.sortedBy { it.title.lowercase() }
             SortMode.RATING -> base.sortedWith(compareByDescending<EntryItem> { it.rating }.thenByDescending { it.updatedAt })
             SortMode.PROGRESS -> base.sortedByDescending { it.progressFraction }
             SortMode.FINISHED -> base.sortedWith(
-                compareByDescending<EntryItem> { it.favorite }
-                    .thenByDescending { it.finishedAt ?: 0L }
+                compareByDescending<EntryItem> { it.finishedAt ?: 0L }
                     .thenByDescending { it.updatedAt }
             )
             SortMode.LEAST_REMAINING -> base.sortedWith(
@@ -230,6 +228,11 @@ fun HomeScreen(
                 compareByDescending<EntryItem> { it.year ?: 0 }
                     .thenBy { it.title.lowercase() }
             )
+            // Original list position (the user's numbered sequence), immune to edit timestamps.
+            SortMode.MY_ORDER -> {
+                val orderIndex = state.entries.withIndex().associate { (i, e) -> e.id to i }
+                base.sortedBy { orderIndex[it.id] ?: Int.MAX_VALUE }
+            }
         }
     }
 
